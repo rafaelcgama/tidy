@@ -34,7 +34,7 @@ final class MailJunkTests: XCTestCase {
         XCTAssertEqual(MailJunk(osascript: try osascript(prints: "12\n")).markRead(), .marked(12))
         let passed = try String(contentsOf: tmp.appendingPathComponent("script.txt"), encoding: .utf8)
         XCTAssertEqual(passed, MailJunk.script.map { "-e\n\($0)\n" }.joined())
-        XCTAssertEqual(MailJunk.script.first, "tell application id \"com.apple.mail\"")
+        XCTAssertEqual(MailJunk.script.first, "tell application \"/System/Applications/Mail.app\"")
         XCTAssertTrue(MailJunk.script.contains { $0.contains("every mailbox of junk mailbox") })
         XCTAssertTrue(MailJunk.script.contains { $0.contains("every mailbox of trash mailbox") })
         XCTAssertTrue(MailJunk.script.contains { $0.contains("set end of theBoxes to trash mailbox") })
@@ -60,12 +60,12 @@ final class MailJunkTests: XCTestCase {
     }
 
     #if os(macOS)
-    /// Every word the script uses is in Mail's own dictionary, which only a Mac has.
     func testScriptCompilesWithMailsDictionary() throws {
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: "/System/Applications/Mail.app"), "Mail isn't on this Mac")
-        let osacompile = URL(fileURLWithPath: "/usr/bin/osacompile")
-        let result = try Subprocess.run(osacompile, ["-o", tmp.appendingPathComponent("junk.scpt").path] + MailJunk.arguments)
+        let compiled = tmp.appendingPathComponent("junk.scpt")
+        let result = try Subprocess.run(URL(fileURLWithPath: "/usr/bin/osacompile"),
+                                        ["-o", compiled.path] + MailJunk.arguments)
         XCTAssertEqual(result.status, 0, result.errors)
+        XCTAssertGreaterThan(try Data(contentsOf: compiled).count, 0)
     }
     #endif
 }

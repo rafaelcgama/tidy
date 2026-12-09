@@ -20,6 +20,7 @@ final class UninstallerModel: ObservableObject {
     }
 
     @Published private(set) var apps: [InstalledApp] = []
+    @Published private(set) var isLoadingApps = false
     @Published var search = ""
     @Published var sort: Sort = .name
     /// When each app was last opened, by app id; missing when there's no record.
@@ -70,6 +71,7 @@ final class UninstallerModel: ObservableObject {
 
     func loadApps() {
         loadTask?.cancel()
+        isLoadingApps = true
         loadTask = Task {
             let (apps, ids, usage) = await Task.detached { () -> ([InstalledApp], Set<String>, [String: Date]) in
                 let apps = AppInventory.apps(in: AppInventory.defaultFolders())
@@ -80,9 +82,17 @@ final class UninstallerModel: ObservableObject {
                 }
                 return (apps, Set((apps + system).map(\.bundleID)), usage)
             }.value
+            guard !Task.isCancelled else { return }
             self.apps = apps
             self.installedBundleIDs = ids
             self.lastOpened = usage
+            if let selection = self.selection,
+               let refreshedSelection = apps.first(where: { $0.id == selection.id }) {
+                self.selection = refreshedSelection
+            } else if self.selection != nil {
+                self.selection = nil
+            }
+            self.isLoadingApps = false
             watcher.watch(AppInventory.foldersHoldingApps(AppInventory.defaultFolders()))
         }
     }

@@ -119,7 +119,10 @@ public enum SecureFileOps {
     private static func checkTrusted(_ fd: Int32, path: String, owner: UInt32) throws {
         var raw = stat()
         guard fstat(fd, &raw) == 0 else { throw failure(path) }
-        let info = EntryInfo(raw)
+        try validateTrustedEntry(EntryInfo(raw), path: path, owner: owner)
+    }
+
+    static func validateTrustedEntry(_ info: EntryInfo, path: String, owner: UInt32) throws {
         guard info.owner == owner || info.owner == 0 else {
             throw Failure(path: path, code: EPERM, message: "belongs to another user, so Tidy won't keep quarantined items there")
         }

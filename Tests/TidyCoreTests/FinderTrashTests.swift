@@ -34,6 +34,12 @@ final class FinderTrashTests: XCTestCase {
         XCTAssertEqual(script, "-e\ntell application \"Finder\"\n-e\nopen trash\n-e\nactivate\n-e\nend tell\n")
     }
 
+    func testAsksFinderToEmptyItsTrash() throws {
+        XCTAssertTrue(FinderTrash(osascript: try osascript(exit: 0)).empty())
+        let script = try String(contentsOf: tmp.appendingPathComponent("script.txt"), encoding: .utf8)
+        XCTAssertEqual(script, "-e\ntell application \"Finder\"\n-e\nempty trash\n-e\nend tell\n")
+    }
+
     func testSaysSoWhenMacOSDoesNotLetTidyAskFinder() throws {
         XCTAssertFalse(FinderTrash(osascript: try osascript(exit: 1)).open())
     }

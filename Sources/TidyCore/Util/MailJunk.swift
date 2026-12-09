@@ -23,7 +23,7 @@ public struct MailJunk: Sendable {
     /// themselves, for what's kept only on this Mac. What one marks, the next finds already read, so nothing is
     /// counted twice.
     static let script = [
-        "tell application id \"com.apple.mail\"",
+        "tell application \"/System/Applications/Mail.app\"",
         "  try",
         "    set theBoxes to every mailbox of junk mailbox",
         "  on error errorText number errorNumber",

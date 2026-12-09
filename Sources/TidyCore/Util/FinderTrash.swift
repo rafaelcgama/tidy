@@ -11,10 +11,16 @@ public struct FinderTrash: Sendable {
     }
 
     static let arguments = ["-e", "tell application \"Finder\"", "-e", "open trash", "-e", "activate", "-e", "end tell"]
+    static let emptyArguments = ["-e", "tell application \"Finder\"", "-e", "empty trash", "-e", "end tell"]
 
     /// Whether Finder opened it. The first time, macOS asks whether Tidy may control Finder and this waits
     /// for the answer, so call it off the main thread.
     public func open() -> Bool {
         (try? Subprocess.run(osascript, Self.arguments))?.status == 0
+    }
+
+    /// Asks Finder to empty its Trash, including items on other mounted volumes.
+    public func empty() -> Bool {
+        (try? Subprocess.run(osascript, Self.emptyArguments))?.status == 0
     }
 }

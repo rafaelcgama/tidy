@@ -80,6 +80,45 @@ public struct OutdatedCask: Identifiable, Hashable, Sendable {
     }
 }
 
+public struct HomebrewPackage: Identifiable, Hashable, Sendable {
+    public enum Kind: String, CaseIterable, Sendable {
+        case cask, formula
+    }
+
+    public let token: String
+    public let installedVersion: String
+    public let currentVersion: String
+    public let kind: Kind
+    public let isPinned: Bool
+
+    public var id: String { "\(kind.rawValue):\(token)" }
+
+    public static func parse(_ data: Data) throws -> [HomebrewPackage] {
+        let response = try JSONDecoder().decode(Response.self, from: data)
+        return packages(response.casks, kind: .cask) + packages(response.formulae, kind: .formula)
+    }
+
+    private static func packages(_ entries: [Entry], kind: Kind) -> [HomebrewPackage] {
+        entries.map {
+            HomebrewPackage(token: $0.name, installedVersion: $0.installed_versions.joined(separator: ", "),
+                            currentVersion: $0.current_version, kind: kind, isPinned: $0.pinned ?? false)
+        }
+        .sorted { $0.token < $1.token }
+    }
+
+    private struct Response: Decodable {
+        let formulae: [Entry]
+        let casks: [Entry]
+    }
+
+    private struct Entry: Decodable {
+        let name: String
+        let installed_versions: [String]
+        let current_version: String
+        let pinned: Bool?
+    }
+}
+
 public enum Homebrew {
     /// Where brew lives on Apple silicon and Intel Macs.
     public static var executable: URL? {
@@ -104,9 +143,7 @@ public enum Homebrew {
         let process = Process()
         process.executableURL = brew
         process.arguments = arguments
-        var environment = ProcessInfo.processInfo.environment
-        environment["HOMEBREW_NO_AUTO_UPDATE"] = "1"
-        process.environment = environment
+        process.environment = ProcessInfo.processInfo.environment
         let output = Pipe()
         let errors = Pipe()
         process.standardOutput = output
@@ -145,7 +182,18 @@ public enum Homebrew {
     /// The listing is greedy: it includes casks marked as updating themselves, such as gcloud-cli,
     /// whose own updater often never runs.
     public static func outdatedCasks() async throws -> [OutdatedCask] {
-        OutdatedCask.parse(try await run(outdatedArguments, requireSuccess: false))
+        OutdatedCask.parse(try await run(["outdated", "--cask", "--greedy", "--json=v2"]))
+    }
+
+    public static func outdatedPackages() async throws -> [HomebrewPackage] {
+        try HomebrewPackage.parse(await run(outdatedArguments))
+    }
+
+    public static func upgrade(_ packages: [HomebrewPackage]) async throws {
+        for kind in HomebrewPackage.Kind.allCases {
+            let arguments = upgradeArguments(packages, kind: kind)
+            if !arguments.isEmpty { _ = try await run(arguments) }
+        }
     }
 
     /// Updates one cask. Greedy like the listing, or brew would skip the self-updating casks it shows.
@@ -153,7 +201,15 @@ public enum Homebrew {
         _ = try await run(upgradeArguments(token))
     }
 
-    static let outdatedArguments = ["outdated", "--cask", "--greedy", "--json=v2"]
+    static let outdatedArguments = ["outdated", "--greedy", "--json=v2"]
+
+    /// Batch one package kind at a time so a formula and cask with the same name stay distinct.
+    static func upgradeArguments(_ packages: [HomebrewPackage], kind: HomebrewPackage.Kind) -> [String] {
+        let eligible = packages.filter { $0.kind == kind && !$0.isPinned }
+        guard !eligible.isEmpty else { return [] }
+        let options = kind == .cask ? ["--cask", "--greedy"] : ["--formula"]
+        return ["upgrade"] + options + ["--"] + eligible.map(\.token)
+    }
 
     static func upgradeArguments(_ token: String) -> [String] {
         ["upgrade", "--cask", "--greedy", token]
