@@ -1,8 +1,15 @@
 # Tidy
 
-Tidy keeps your Mac clean, safe and fast. It finds the junk that's hard to find by hand: what removed apps and old installers leave behind, caches and logs nothing uses anymore, and background helpers nobody needs. It removes apps completely, checks for malware and for anything suspicious that starts on its own, and shows how busy your Mac is. Whatever it removes can be put back for 30 days.
+Tidy keeps your Mac clean, safe and fast. It finds the junk that's hard to find by hand: what removed apps and old installers leave behind, caches and logs nothing uses anymore, and background helpers nobody needs. It removes apps completely, checks for malware and for anything suspicious that starts on its own, and shows how busy your Mac is. Items moved to Quarantine can be put back for 30 days.
 
 Tidy is a native Mac app for macOS 13 Ventura or later, on Apple silicon and Intel.
+
+## Recent updates
+
+The latest feature PRs, merged on December 9, 2026, add:
+
+- [**Smart Care, Uninstaller and Homebrew improvements (#3)**](https://github.com/rafaelcgama/tidy/pull/3): empty Finder's Trash after confirmation, clearer cache selection guidance, a refresh button for the app list, and Homebrew cask and formula updates with **Update All**, pinned-package handling and clearer errors. Mail actions explicitly target macOS's built-in Mail app.
+- [**Eject All External Drives (#4)**](https://github.com/rafaelcgama/tidy/pull/4): safely eject external storage from the menu bar panel, with startup-drive protection, feedback for busy drives and a **Safe to unplug** message after successful ejection.
 
 ## Install
 
@@ -22,6 +29,8 @@ curl -fL -o ~/Downloads/Tidy.dmg https://github.com/rafaelcgama/tidy/releases/la
 
 Tidy checks for a new version when it starts, and Smart Care and the menu bar panel say when one is out. To check now, choose **Tidy › Check for Updates…** while Tidy's window is open, or **Check for Updates…** from the ⚙ menu in the menu bar panel. The Software Update window shows what's new. **Install Update** downloads the new Tidy, checks it, replaces the old one and opens it again. Nothing is installed until you click, and your settings and Quarantine are kept.
 
+Updates are detected by build number, so a newer build can appear even when its public version is the same. In that case, the update window shows both build numbers to tell them apart.
+
 ### Uninstall
 
 1. In Quarantine, put back anything you want to keep.
@@ -31,8 +40,8 @@ Tidy checks for a new version when it starts, and Smart Care and the menu bar pa
 
 ## How Tidy works
 
-- **You see everything first.** Nothing is removed until you've reviewed the exact items and their sizes.
-- **Everything can be undone.** What Tidy removes goes to Quarantine for 30 days, where you can put it back. It's gone for good only after that, or when you delete it from Quarantine yourself.
+- **You see everything first.** Cleanup, app removal and malware quarantine show the exact items and their sizes before anything moves. For Finder's Trash, use **Open Trash** to review its contents before confirming **Empty Trash…**.
+- **Cleanup can be undone.** Cleanup, app removal and malware quarantine move items to Quarantine for 30 days, where you can put them back. They are deleted for good after that, or when you delete them from Quarantine yourself. **Empty Trash…** is separate: it asks Finder to permanently delete the Trash after confirmation, without a Quarantine copy.
 - **You decide when.** Tidy never scans, cleans or updates on its own, and it never shows notifications. At most it tells you, inside Tidy, that a scan is due or that a new version is out.
 - **Speed comes first.** Caches that keep your apps fast stay: only caches nothing has used for 30 days are selected.
 - **Safe places only.** Tidy looks only in known junk locations. It never touches `/System`, files macOS protects, Keychains, Mail's files or the Photos library, and it works without Full Disk Access.
@@ -42,7 +51,7 @@ macOS may ask you four things while you use Tidy:
 
 - **Your administrator password**, when Tidy removes something that belongs to the whole Mac, such as system caches or an app's helper in `/Library`. The optional admin helper does that without asking (see Settings).
 - **Whether Tidy may look in Downloads**, the first time Smart Care or a malware scan does.
-- **Whether Tidy may control Finder**, the first time you click **Open Trash**, so that Finder opens the whole Trash, as the Dock does. If you don't allow it, Tidy opens your Trash folder, which shows only what you deleted on this Mac, not in iCloud Drive or on other disks.
+- **Whether Tidy may control Finder**, the first time you click **Open Trash** or **Empty Trash…**, so that Finder opens or empties the whole Trash, as the Dock does. If you don't allow it, **Open Trash** falls back to your Trash folder, which shows only what you deleted on this Mac, not in iCloud Drive or on other disks. Emptying the Trash needs Finder permission under **System Settings › Privacy & Security › Automation**.
 - **Whether Tidy may control Mail**, the first time you click **Mark Junk and Trash as Read**. If you don't allow it, Smart Care says where to turn it on later.
 
 Because Tidy isn't signed with a Developer ID, macOS may ask the last three again after Tidy updates.
@@ -56,12 +65,13 @@ Each of the six tabs in the sidebar does one job.
 One scan for junk, login items and browser settings. The report shows:
 
 - **Cleanup:** how much junk is selected for you. **Review & Clean…** lists everything the scan found, by kind. If some leftovers of removed apps aren't selected because Tidy can't be sure about them, the report says how many.
-- **Trash:** **Open Trash** opens Finder's Trash, the same one the Dock opens, where you see what's in it and empty it. macOS keeps the Trash private from apps without Full Disk Access.
-- **Junk and Trash Mail:** **Mark Junk and Trash as Read** has Mail mark the unread messages in its Junk and Trash as read, in all your accounts, and says how many. Mail does the marking, so they show as read on your other devices too, and Tidy never opens Mail's files. If Mail isn't open, it opens.
+- **Trash:** **Open Trash** opens Finder's Trash, the same one the Dock opens. **Empty Trash…** asks for confirmation, then has Finder permanently delete its contents, including items on other mounted volumes. This cannot be undone through Quarantine. If Finder cannot empty it, Tidy explains where to check its permission and offers **Open Trash**. macOS keeps the Trash private from apps without Full Disk Access.
+- **Junk and Trash Mail:** **Mark Junk and Trash as Read** has macOS's built-in Mail app mark the unread messages in its Junk and Trash as read, in all your accounts, and says how many. Mail does the marking, so they show as read on your other devices too, and Tidy never opens Mail's files. If Mail isn't open, it opens.
 - **Protection:** "Nothing suspicious", or how many findings there are, with **Open Protection**.
-- **Apps:** which apps to remove is your call, so this points you to the Uninstaller.
 
 The list under **Review & Clean…** works like Quarantine's. Tick items one by one or a whole kind at once, or use **Select All**. **Clean Selected…** and **Clean All…** show exactly what moves, with sizes, before anything does. Right-click an item to reveal it in Finder, and **Report** goes back to the report.
+
+The review explains that **User caches** are temporary files in `~/Library/Caches` that apps can rebuild, so cleaning them is optional. A total such as **0 B of 3.5 GB** means 3.5 GB was found but none is selected. Recently used caches start unchecked.
 
 After cleaning, Smart Care shows how much was moved to Quarantine, with **Undo**. Its start screen shows when you last scanned, a reminder when a scan is due, and a new version of Tidy when there is one.
 
@@ -97,18 +107,20 @@ Removes an app together with everything it put on your Mac:
 - its files in `/Library` for all users
 - for apps installed with a .pkg, everything that package installed. Files other apps share are kept.
 
-The list includes iPhone and iPad apps installed on the Mac, and it updates as soon as an app is added to or removed from Applications. Sort the list by **Last Opened** to find apps you no longer use. Pick an app and check what was found: tick items one by one, or use **Select All**. **Remove Selected…** and **Remove All…** show exactly what moves before anything does. A running app has to be quit first (**Quit App**). Background helpers are stopped before they're removed, and started again if you undo.
+The list includes iPhone and iPad apps installed on the Mac, and it updates as soon as an app is added to or removed from Applications. The refresh button beside **Search apps** reloads the list on demand and shows progress while it works. It keeps your selected app if that app is still installed. Sort the list by **Last Opened** to find apps you no longer use. Pick an app and check what was found: tick items one by one, or use **Select All**. **Remove Selected…** and **Remove All…** show exactly what moves before anything does. A running app has to be quit first (**Quit App**). Background helpers are stopped before they're removed, and started again if you undo.
 
 Smart Care finds what apps you already deleted left behind.
 
 ### Updater
 
-**Check for Updates** finds newer versions of your apps:
+**Check for Updates** finds newer versions of your apps and Homebrew packages. **Apps** and **Homebrew** each show an update count and can be collapsed; Tidy remembers which sections you leave open.
 
 - **Apps that update themselves (Sparkle):** **Release Notes** shows what's new, and **Open App to Update** opens the app so its own updater installs it. Betas and versions that need a newer macOS are skipped.
-- **Homebrew apps:** **Update** updates them from Tidy. If Homebrew can't, Tidy shows why.
+- **Homebrew packages:** separate **Casks** (applications and SDKs) and **Formulae** (tools and libraries) groups show installed and available versions. **Update** installs one package's update; **Update All** updates all listed packages that are not pinned. Packages pinned in Homebrew are marked **Pinned** and kept at their current version. The check includes casks that update themselves, too.
 
-The list refreshes after each update. App Store apps are left to the App Store, and nothing is installed unless you click. Tidy updates itself (see [Update](#update)).
+Tidy asks Homebrew for the list again after an update or batch of updates and reports failures or packages that still need updating. If a Homebrew check fails, it shows the error and keeps the last successful list, when available, instead of claiming everything is up to date. Checking and Homebrew update buttons are disabled while Homebrew updates run.
+
+App Store apps are left to the App Store, and nothing is installed unless you click. Tidy updates itself (see [Update](#update)). The command-line tool's `tidy updates` command lists Sparkle apps and Homebrew casks; formula updates and **Update All** are available in the app.
 
 ### Protection
 
@@ -229,6 +241,7 @@ Settings for the script, put before the command:
 | `NOTARY_PROFILE=name` | also notarizes the app and the disk image, so they open on any Mac without a warning (needs `DEVELOPER_ID`; create the profile with `xcrun notarytool store-credentials`) |
 | `BUNDLE_ID=com.you.tidy` | the app's id (default `com.example.tidy`). Settings and macOS permissions are tied to it. |
 | `VERSION=x.y.z` | builds with that version number instead of the one in the `VERSION` file |
+| `BUILD=YYYYMMDDHHmm` | overrides the build number (default: the build's UTC date and time); keep it increasing for updates |
 | `NO_OPEN=1` | doesn't open the disk image at the end |
 
 ### Command-line tool
@@ -259,7 +272,8 @@ Included in the app at `Tidy.app/Contents/Helpers/tidy`, or run it with `swift r
 | `Resources` | the icon, `Info.plist`, the app's entitlements and the helper's launchd file |
 | `scripts` | `make-app.sh` (app and .dmg), `check.sh` (build and test), `make-icon.py` (icon) |
 | `VERSION` | Tidy's version number |
-| `.github/workflows/build.yml` | tests and builds every push, and publishes each change to `main` as a release |
+| `AGENTS.md` | instructions for evaluating version changes, preparing release notes and keeping this guide current |
+| `.github/workflows/build.yml` | tests and builds pushes to `main` and `dev/**`, and publishes each push to `main` as a release |
 
 ### Tech stack
 
@@ -270,7 +284,7 @@ Included in the app at `Tidy.app/Contents/Helpers/tidy`, or run it with `swift r
 | Build | Swift Package Manager (`Package.swift`) and Xcode |
 | Malware engine | [libyara](https://github.com/VirusTotal/yara) 4.5.4 (C), included as source, running Apple's XProtect rules |
 | System frameworks | ServiceManagement (open at login, the admin helper, System Settings links), XPC (talking to the admin helper), Security (code signatures), CoreServices (when apps were last opened), CryptoKit (SHA-256), Combine |
-| macOS tools it runs | `launchctl` (stops and restarts startup items it moves), `pkgutil` (what an installer package put on the Mac), `mdfind` (apps installed outside Applications), `brew` (Homebrew updates), `osascript` (the administrator password prompt, asking Finder to open the Trash and asking Mail to mark junk and trash as read), `hdiutil`, `codesign` and `ditto` (installing an update), `open` |
+| macOS tools it runs | `launchctl` (stops and restarts startup items it moves), `pkgutil` (what an installer package put on the Mac), `mdfind` (apps installed outside Applications), `brew` (Homebrew updates), `osascript` (the administrator password prompt, asking Finder to open or empty the Trash and asking Mail to mark junk and trash as read), `diskutil` (listing and safely ejecting external drives), `hdiutil`, `codesign` and `ditto` (installing an update), `open` |
 | Packaging | `codesign` and `hdiutil`, optionally `notarytool` |
 | Releases | GitHub Actions |
 
@@ -278,7 +292,25 @@ There are no third-party dependencies besides libyara.
 
 ### Branches and releases
 
-`main` holds what's released. Each change is made on its own `dev/…` branch, pushed to GitHub and merged into `main` through a pull request. GitHub Actions tests and builds every push (the disk image is attached to the run), and publishes every merge into `main` as a release with `Tidy.dmg`, which is where Check for Updates… gets new versions. The pull request's title and description become the release notes Tidy shows. `VERSION` sets the version number, so change it in the pull request to give a release a new one. The build number is the UTC date and time of the build, so two builds of one version are told apart.
+`main` holds what's released. Changes are merged into `main` through pull requests. GitHub Actions tests and builds pushes to `main` and `dev/**`, attaching the disk image to each run. Every successful push to `main`, including a PR merge, publishes a release with `Tidy.dmg`, which is where **Check for Updates…** gets new builds.
+
+Tidy has two version identifiers:
+
+| Identifier | Source | Purpose |
+| --- | --- | --- |
+| `CFBundleShortVersionString` | `VERSION`, substituted by `scripts/make-app.sh` | Public application version, using `MAJOR.MINOR.PATCH` |
+| `CFBundleVersion` | UTC build time in `YYYYMMDDHHmm` format | Identifies individual builds; the updater compares these numbers |
+
+For every PR, evaluate the version impact as described in [AGENTS.md](AGENTS.md):
+
+- **PATCH**, such as `1.0.0` → `1.0.1`: bug fixes, performance improvements and minor corrections.
+- **MINOR**, such as `1.0.0` → `1.1.0`: compatible new features and functionality.
+- **MAJOR**, such as `1.0.0` → `2.0.0`: breaking changes.
+- **No increment:** documentation, tests or maintenance that leave shipped application behavior unchanged.
+
+Update `VERSION` once when preparing an application release, using the highest applicable impact across its changes. Because the current workflow publishes every push to `main`, PRs that change application behavior need the version increment before merging. Combining several PRs into one release requires staging them and changing when publication runs; intermediate commits do not each need their own version. Documentation-only PRs can keep the public version even if the workflow publishes a new build.
+
+The merged PR's title and description become the release notes Tidy shows; direct pushes use the commit message as a fallback. Describe the user-visible features, improvements and fixes, explain the version decision, and include relevant validation. Keep this README current with the behavior being released. Codex follows `AGENTS.md` to make that evaluation and update the version for an application release without a separate request for a manual bump.
 
 ### Acknowledgements
 
