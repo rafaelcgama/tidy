@@ -24,6 +24,7 @@ struct TidyApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var monitor = SystemMonitor()
     @StateObject private var reminders = ReminderModel.shared
+    @StateObject private var externalDrives = ExternalDriveEjectModel()
     @StateObject private var navigation = AppNavigation()
     @AppStorage("showMenuBarMonitor") private var showMenuBarMonitor = true
 
@@ -59,7 +60,7 @@ struct TidyApp: App {
             SettingsView(reminders: reminders)
         }
         MenuBarExtra(isInserted: $showMenuBarMonitor) {
-            MenuBarMonitorView(monitor: monitor, reminders: reminders, navigation: navigation)
+            MenuBarMonitorView(monitor: monitor, reminders: reminders, externalDrives: externalDrives, navigation: navigation)
         } label: {
             MenuBarLabel(monitor: monitor)
         }

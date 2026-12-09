@@ -16,6 +16,7 @@ struct MenuBarLabel: View {
 struct MenuBarMonitorView: View {
     @ObservedObject var monitor: SystemMonitor
     @ObservedObject var reminders: ReminderModel
+    @ObservedObject var externalDrives: ExternalDriveEjectModel
     @ObservedObject var tidy = TidyUpdateModel.shared
     let navigation: AppNavigation
     @Environment(\.openWindow) private var openWindow
@@ -59,6 +60,32 @@ struct MenuBarMonitorView: View {
                 ProgressView(value: disk.usedFraction)
             }
             Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                Button(action: externalDrives.ejectAll) {
+                    HStack {
+                        Label(externalDrives.isEjecting ? "Ejecting External Drives…" : "Eject All External Drives", systemImage: "eject")
+                        Spacer(minLength: 0)
+                        if externalDrives.isEjecting {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .disabled(externalDrives.isEjecting)
+                .help("Safely eject all external storage drives. Drives in use are never force-unmounted.")
+                if let feedback = externalDrives.feedback {
+                    Label(feedback, systemImage: externalDrives.hasWarning ? "exclamationmark.triangle" : "checkmark.circle")
+                        .font(.caption)
+                        .foregroundStyle(externalDrives.hasWarning ? Color.orange : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(externalDrives.isEjecting ? "Wait for confirmation before unplugging." : "Safely eject USB and Thunderbolt drives and memory cards.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Divider()
             HStack {
                 Button("Open Tidy") { showMainWindow() }
                 Spacer()
@@ -78,6 +105,7 @@ struct MenuBarMonitorView: View {
         }
         .padding(14)
         .frame(width: 300)
+        .onAppear { externalDrives.clearFeedback() }
     }
 
     /// Orange or red when macOS is short of memory, as on the Performance screen.
