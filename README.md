@@ -168,6 +168,8 @@ Tidy lives in the menu bar, like other menu bar apps: it shows CPU and RAM use t
 - **Tidy Help**, which opens this guide
 - **About Tidy:** the version and build you have, links to this guide and the release notes, and the licenses of the code Tidy includes
 
+**Eject All External Drives**, below the usage bars, safely ejects connected USB and Thunderbolt storage drives and memory cards in one click, including every volume on each drive. Wait for **Safe to unplug** before disconnecting cables. If a drive is busy, Tidy leaves it connected, reports the problem, and lets you close the files or apps using it and try again. Tidy never forces an unmount, and skips the startup drive. The button applies to storage drives; displays, keyboards and other peripherals do not need ejection.
+
 While Tidy's window is open, Tidy is also in the Dock and has its menus at the top of the screen, like any app. Closing the window takes it out of the Dock and keeps it running in the menu bar, and when Tidy opens at login it starts there, with no window.
 
 ### Menus
