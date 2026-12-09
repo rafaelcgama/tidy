@@ -106,6 +106,46 @@ final class UpdaterTests: XCTestCase {
         XCTAssertTrue(OutdatedCask.parse(Data("oops".utf8)).isEmpty)
     }
 
+    private let packageJSON = Data("""
+    {"formulae": [
+      {"name": "hashicorp/tap/terraform", "installed_versions": ["1.17.1", "1.17.2"], "current_version": "1.17.3"},
+      {"name": "poetry", "installed_versions": ["2.5.2"], "current_version": "2.5.2_1", "pinned": true},
+      {"name": "same-name", "installed_versions": ["1"], "current_version": "2"}
+    ], "casks": [
+      {"name": "gcloud-cli", "installed_versions": ["593.0.0"], "current_version": "595.0.0"},
+      {"name": "same-name", "installed_versions": ["1"], "current_version": "2"}
+    ]}
+    """.utf8)
+
+    func testHomebrewIncludesBothPackageKindsAndKeepsTheirIdentitiesDistinct() throws {
+        let packages = try HomebrewPackage.parse(packageJSON)
+        XCTAssertEqual(packages.count, 5)
+        XCTAssertEqual(Set(packages.map(\.id)).count, 5)
+        let formulae = packages.filter { $0.kind == .formula }
+        XCTAssertEqual(formulae.first?.token, "hashicorp/tap/terraform")
+        XCTAssertEqual(formulae.first?.installedVersion, "1.17.1, 1.17.2")
+        XCTAssertEqual(formulae[1].currentVersion, "2.5.2_1")
+        XCTAssertTrue(formulae[1].isPinned)
+        XCTAssertEqual(packages.filter { $0.kind == .cask }.first?.currentVersion, "595.0.0")
+        XCTAssertFalse(Homebrew.outdatedArguments.contains("--cask"))
+    }
+
+    func testHomebrewUpdateCommandsSelectThePackageKindAndRespectPins() throws {
+        let packages = try HomebrewPackage.parse(packageJSON)
+        XCTAssertEqual(Homebrew.upgradeArguments(packages, kind: .formula),
+                       ["upgrade", "--formula", "--", "hashicorp/tap/terraform", "same-name"])
+        XCTAssertEqual(Homebrew.upgradeArguments(packages, kind: .cask),
+                       ["upgrade", "--cask", "--greedy", "--", "gcloud-cli", "same-name"])
+        XCTAssertTrue(Homebrew.upgradeArguments([], kind: .formula).isEmpty)
+        XCTAssertTrue(Homebrew.upgradeArguments(packages.filter(\.isPinned), kind: .formula).isEmpty)
+    }
+
+    func testMalformedHomebrewResponsesFailInsteadOfReportingNoUpdates() throws {
+        XCTAssertThrowsError(try HomebrewPackage.parse(Data("not json".utf8)))
+        XCTAssertThrowsError(try HomebrewPackage.parse(Data(#"{"formulae":[]}"#.utf8)))
+        XCTAssertTrue(try HomebrewPackage.parse(Data(#"{"formulae":[],"casks":[]}"#.utf8)).isEmpty)
+    }
+
     // MARK: - Tidy's own releases
 
     // Not named `release`: XCTestCase is an NSObject, and a property by that name replaces

@@ -51,9 +51,21 @@ struct UninstallerView: View {
 
     private var appList: some View {
         VStack(spacing: 0) {
-            TextField("Search apps", text: $model.search)
-                .textFieldStyle(.roundedBorder)
-                .padding([.horizontal, .top], 8)
+            HStack(spacing: 6) {
+                TextField("Search apps", text: $model.search)
+                    .textFieldStyle(.roundedBorder)
+                Button { model.loadApps() } label: {
+                    if model.isLoadingApps {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .buttonStyle(.borderless)
+                .help("Refresh the app list")
+                .disabled(model.isLoadingApps)
+            }
+            .padding([.horizontal, .top], 8)
             Picker("Sort by", selection: $model.sort) {
                 ForEach(UninstallerModel.Sort.allCases) { sort in
                     Text(sort.rawValue).tag(sort)

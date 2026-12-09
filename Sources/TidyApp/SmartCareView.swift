@@ -10,6 +10,8 @@ struct SmartCareView: View {
     @ObservedObject var tidy = TidyUpdateModel.shared
     @Environment(\.openWindow) private var openWindow
     @State private var reviewing: Review?
+    @State private var confirmingEmptyTrash = false
+    @State private var trashError: String?
 
     /// What the confirmation lists before anything moves, and the report it came from.
     private struct Review {
@@ -37,6 +39,28 @@ struct SmartCareView: View {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(model.errorMessage ?? "")
+            }
+            .confirmationDialog("Empty the Trash?", isPresented: $confirmingEmptyTrash, titleVisibility: .visible) {
+                Button("Empty Trash", role: .destructive) {
+                    Task {
+                        let emptied = await Task.detached { FinderTrash().empty() }.value
+                        if !emptied {
+                            trashError = "Finder didn't empty the Trash. Check Tidy's permission under Privacy & Security › Automation."
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This permanently deletes items in Finder's Trash and can't be undone.")
+            }
+            .alert("Couldn't Empty Trash", isPresented: Binding(
+                get: { trashError != nil },
+                set: { if !$0 { trashError = nil } }
+            )) {
+                Button("OK", role: .cancel) { trashError = nil }
+                Button("Open Trash") { FinderTrash.show() }
+            } message: {
+                Text(trashError ?? "")
             }
     }
 
@@ -197,7 +221,10 @@ struct SmartCareView: View {
                 Card(title: "Trash", symbol: "trash.fill", tint: .orange) {
                     Text("Finder shows what's in the Trash and empties it.")
                         .foregroundStyle(.secondary)
-                    Button("Open Trash") { FinderTrash.show() }
+                    HStack {
+                        Button("Open Trash") { FinderTrash.show() }
+                        Button("Empty Trash…") { confirmingEmptyTrash = true }
+                    }
                 }
 
                 // Mail marks the messages itself, in each account and on each account's server.
@@ -226,12 +253,6 @@ struct SmartCareView: View {
                         Text("\(report.findings.count) things worth a look, \(serious) of them serious.")
                         Button("Open Protection") { selection = .protection }
                     }
-                }
-
-                Card(title: "Apps", symbol: "xmark.app.fill", tint: .purple) {
-                    Text("Which apps to remove needs your judgment, so Smart Care leaves that to the Uninstaller.")
-                        .foregroundStyle(.secondary)
-                    Button("Open Uninstaller") { selection = .uninstaller }
                 }
 
                 HStack {
@@ -279,6 +300,13 @@ struct SmartCareView: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
+            if model.cleanup.contains(where: { $0.category == "User caches" }) {
+                Text("User caches are temporary files in ~/Library/Caches. Apps can rebuild them, so cleaning is optional. “0 B of 3.5 GB” means 3.5 GB was found and none is selected; recently used caches start unchecked.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding([.horizontal, .bottom], 12)
+            }
         }
     }
 }

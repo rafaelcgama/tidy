@@ -100,10 +100,20 @@ final class HelperTests: XCTestCase {
     }
 
     func testTrustedFolderMustBelongToTheOwner() throws {
-        try XCTSkipUnless(geteuid() == 0, "needs root to give a folder away")
-        let theirs = try folder("theirs")
-        XCTAssertEqual(chown(theirs.path, 65534, 65534), 0)
-        XCTAssertThrowsError(try SecureFileOps.prepareTrustedFolder(theirs.appendingPathComponent("Quarantine").path, owner: 0))
+        let foreign = SecureFileOps.EntryInfo(owner: 501, permissions: 0o755,
+                                              isDirectory: true, isSymlink: false, flags: 0)
+        XCTAssertThrowsError(try SecureFileOps.validateTrustedEntry(foreign, path: "/quarantine", owner: 0)) { error in
+            guard let failure = error as? SecureFileOps.Failure else {
+                XCTFail("Expected a SecureFileOps.Failure, got \(error)")
+                return
+            }
+            XCTAssertEqual(failure.code, EPERM)
+            XCTAssertEqual(failure.path, "/quarantine")
+        }
+
+        let rootOwned = SecureFileOps.EntryInfo(owner: 0, permissions: 0o755,
+                                                isDirectory: true, isSymlink: false, flags: 0)
+        XCTAssertNoThrow(try SecureFileOps.validateTrustedEntry(rootOwned, path: "/quarantine", owner: 501))
     }
 
     // MARK: - Policy
