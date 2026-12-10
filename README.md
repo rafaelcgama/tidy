@@ -6,6 +6,11 @@ Tidy is a native Mac app for macOS 13 Ventura or later, on Apple silicon and Int
 
 ## Recent updates
 
+### 1.1.1
+
+- **Empty Trash…** no longer shows an error when the Trash is already empty; the Trash card just says so.
+- It waits up to 10 minutes for a big Trash and, if Finder can't empty it, says why instead of always pointing at the permission.
+
 ### 1.1.0
 
 - Compact **Eject All** and **Mark Junk Read** buttons side by side in the menu bar. Mark Junk and Trash as read without running a scan.
@@ -77,7 +82,7 @@ Each of the six tabs in the sidebar does one job.
 One scan for junk, login items and browser settings. The report shows:
 
 - **Cleanup:** how much junk is selected for you, plus any supported temporary data whose size is not known in advance. **Clean…** opens one confirmation. Click the Cleanup box to review and select files. If Tidy cannot be sure about an app leftover, it stays unselected.
-- **Trash:** **Open Trash** opens Finder's Trash, the same one the Dock opens. **Empty Trash…** asks for confirmation, then has Finder permanently delete its contents, including items on other mounted volumes. This cannot be undone through Quarantine. If Finder cannot empty it, Tidy explains where to check its permission and offers **Open Trash**. macOS keeps the Trash private from apps without Full Disk Access.
+- **Trash:** **Open Trash** opens Finder's Trash, the same one the Dock opens. **Empty Trash…** asks for confirmation, then has Finder permanently delete its contents, including items on other mounted volumes. This cannot be undone through Quarantine. If Finder cannot empty it, Tidy says why (no permission, an item in use, or Finder still busy with a big Trash) and offers **Open Trash**. macOS keeps the Trash private from apps without Full Disk Access.
 - **Junk and Trash Mail:** **Mark Junk and Trash as Read** has macOS's built-in Mail app mark the unread messages in its Junk and Trash as read, in all your accounts, and says how many. Mail does the marking, so they show as read on your other devices too, and Tidy never opens Mail's files. If Mail isn't open, it opens.
 - **Protection:** "Nothing suspicious", or how many findings there are, with **Open Protection**.
 
