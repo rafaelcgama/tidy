@@ -27,11 +27,13 @@ public struct SystemJunkScanner: CleaningScanner {
     public let policy: HelperPolicy
     /// The time caches in use are measured from.
     public let now: Date
+    public let excludedRoots: [URL]
 
-    public init(locations: [Location], policy: HelperPolicy = .standard, now: Date = Date()) {
+    public init(locations: [Location], policy: HelperPolicy = .standard, now: Date = Date(), excludedRoots: [URL] = []) {
         self.locations = locations
         self.policy = policy
         self.now = now
+        self.excludedRoots = excludedRoots.map { $0.standardizedFileURL.resolvingSymlinksInPath() }
     }
 
     public static func defaultLocations(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [Location] {
@@ -49,17 +51,18 @@ public struct SystemJunkScanner: CleaningScanner {
         ]
     }
 
-    /// Junk outside your home, which usually needs the admin helper to clean. Never preselected.
+    /// Junk outside your home. Never preselected: removing it needs an administrator password, and Smart Care
+    /// should stay one click without one. Recently changed data also gets a warning.
     public static let systemLocations: [Location] = [
-        Location(category: "System caches", url: URL(fileURLWithPath: "/Library/Caches"), selectedByDefault: false),
-        Location(category: "System logs", url: URL(fileURLWithPath: "/Library/Logs"), selectedByDefault: false),
-        Location(category: "System crash reports", url: URL(fileURLWithPath: "/Library/Logs/DiagnosticReports"), selectedByDefault: false),
-        Location(category: "Archived system logs", url: URL(fileURLWithPath: "/private/var/log"), selectedByDefault: false),
+        Location(category: "System caches", url: URL(fileURLWithPath: "/Library/Caches"), selectedByDefault: false, keepsItemsInUse: true),
+        Location(category: "System logs", url: URL(fileURLWithPath: "/Library/Logs"), selectedByDefault: false, keepsItemsInUse: true),
+        Location(category: "System crash reports", url: URL(fileURLWithPath: "/Library/Logs/DiagnosticReports"), selectedByDefault: false, keepsItemsInUse: true),
+        Location(category: "Archived system logs", url: URL(fileURLWithPath: "/private/var/log"), selectedByDefault: false, keepsItemsInUse: true),
     ]
 
     /// The allowlist matching these locations, for use with QuarantineCleaner.
     public var safePaths: SafePaths {
-        SafePaths(allowedRoots: locations.map(\.url))
+        SafePaths(allowedRoots: locations.map(\.url), forbiddenRoots: SafePaths.defaultForbidden + excludedRoots)
     }
 
     public func scan(progress: @Sendable (ScanProgress) -> Void) async throws -> [ScanItem] {
@@ -71,6 +74,13 @@ public struct SystemJunkScanner: CleaningScanner {
             guard let children = try? fm.contentsOfDirectory(at: location.url, includingPropertiesForKeys: nil) else { continue }
             for child in children {
                 try Task.checkCancellation()
+                guard !AutomaticScanScope.isMediaData(child.lastPathComponent),
+                      (try? child.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else { continue }
+                // A generic cache bucket must not swallow a tool-managed store, even when nested.
+                let path = child.standardizedFileURL.resolvingSymlinksInPath().path
+                if excludedRoots.contains(where: { $0.path == path || $0.path.hasPrefix(path + "/") || path.hasPrefix($0.path + "/") }) {
+                    continue
+                }
                 // In system folders, only what the admin helper would accept: no live logs, nothing hidden.
                 if let rule = policy.folder(for: child), !rule.accepts(name: child.lastPathComponent) { continue }
                 progress(ScanProgress(completed: index, total: locations.count, currentPath: child.path))
@@ -78,7 +88,8 @@ public struct SystemJunkScanner: CleaningScanner {
                 guard usage.size > 0 else { continue }
                 let inUse = location.keepsItemsInUse && CacheUse.isInUse(lastModified: usage.lastModified, now: now)
                 items.append(ScanItem(url: child, size: usage.size, category: location.category,
-                                      isSelected: location.selectedByDefault && !inUse, lastModified: usage.lastModified))
+                                      isSelected: location.selectedByDefault && !inUse, lastModified: usage.lastModified,
+                                      caution: inUse ? "Recently changed; it may still be in use." : nil))
             }
         }
         progress(ScanProgress(completed: locations.count, total: locations.count, currentPath: nil))

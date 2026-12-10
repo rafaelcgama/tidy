@@ -25,10 +25,12 @@ public struct SmartCare: Sendable {
     public static func standard(home: URL = FileManager.default.homeDirectoryForCurrentUser,
                                 systemLocations: [SystemJunkScanner.Location] = SystemJunkScanner.systemLocations,
                                 applicationFolders: [URL] = MacInstallerScanner.defaultFolders,
-                                systemLibrary: URL? = LeftoverFinder.system.library) -> SmartCare {
+                                systemLibrary: URL? = LeftoverFinder.system.library,
+                                packageCaches: [PackageCacheScanner.Cache] = [],
+                                managedPackageRoots: [URL] = []) -> SmartCare {
         SmartCare(cleanupScanners: [
             CombinedScanner.systemJunk(home: home, systemLocations: systemLocations, applicationFolders: applicationFolders,
-                                       systemLibrary: systemLibrary),
+                                       systemLibrary: systemLibrary, packageCaches: packageCaches, managedPackageRoots: managedPackageRoots),
         ], audit: {
             let items = LaunchItemReader.items(in: LaunchItemReader.defaultFolders(home: home))
             return PersistenceAuditor().audit(items) + BrowserPolicyAuditor().audit()

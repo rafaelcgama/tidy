@@ -26,3 +26,11 @@ Use semantic versioning (`MAJOR.MINOR.PATCH`) for the public application version
 - Include the version impact, the old and new versions (or why no bump is needed), and relevant validation in the PR description. When a release intentionally combines several PRs, cover all included changes in its notes.
 - Keep `README.md` current with user-visible changes in the same PR. Verify feature descriptions, button labels, permissions, build instructions and release behavior against the implementation. When refreshing it from PR history, include only changes present in the checkout and distinguish the app's capabilities from the command-line tool's.
 - For application changes, run the relevant existing checks (`swift test`, or `scripts/check.sh` for a full build and test run). For documentation-only changes, verify the text against the source and run `git diff --check`; a full application build is not required.
+
+## Safety and scope
+
+- Keep Tidy small and explicit: maintenance runs only after the user requests it. Reuse shared actions and avoid redundant services or dependencies.
+- Treat update feeds, release metadata, cache configuration and filesystem paths as untrusted. Bound work and output, validate origins and integrity, and fail closed when verification fails.
+- Preserve macOS security protections and the helper's signing checks and filesystem allowlist. Do not add remote-control endpoints, arbitrary-command interfaces or broader privileges.
+- Package-manager cleanup uses the tool's own supported commands inside Smart Care's single cleanup confirmation, with technical details optional. Include Homebrew autoremove only for dependencies its dry run identifies as unneeded, recheck before removal, and never present permanent tool cleanup as reversible Quarantine cleanup.
+- Verify dependency source provenance and include regression tests for security-sensitive changes. Report what was tested and any limitations; never claim the app or Mac is exploit-proof.

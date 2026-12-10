@@ -46,7 +46,14 @@ public enum CodeSigning {
 
     /// Met only by code signed by this team, through Apple, with this signing identifier.
     public static func requirement(identifier: String, team: String) -> String {
-        "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\""
+        let ascii = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-".utf8)
+        let teamASCII = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".utf8)
+        guard !identifier.isEmpty, identifier.utf8.count <= 255,
+              identifier.utf8.allSatisfy({ ascii.contains($0) }),
+              team.utf8.count == 10, team.utf8.allSatisfy({ teamASCII.contains($0) }) else {
+            return "never"
+        }
+        return "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\""
     }
 }
 #endif

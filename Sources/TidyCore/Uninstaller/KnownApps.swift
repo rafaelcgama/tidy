@@ -25,7 +25,7 @@ public struct KnownApps: Sendable {
         self.names = names
         // Each app's id with the ids of what it carries inside.
         let owned = apps.map { app in
-            (app: app, ids: ([app.bundleID] + (app.bundleID.hasPrefix("com.apple.") ? [] : Self.embeddedIDs(in: app.url))).map { $0.lowercased() })
+            (app: app, ids: ([app.bundleID] + (app.indexedOnly || app.bundleID.hasPrefix("com.apple.") ? [] : Self.embeddedIDs(in: app.url))).map { $0.lowercased() })
         }
         ids = Set(owned.flatMap(\.ids))
         idsWithoutStrandedHelpers = Set(owned.filter { app, _ in

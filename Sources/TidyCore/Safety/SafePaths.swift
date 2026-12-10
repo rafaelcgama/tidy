@@ -14,6 +14,8 @@ public struct SafePaths: Sendable {
         let home = FileManager.default.homeDirectoryForCurrentUser
         return [
             URL(fileURLWithPath: "/System"),
+            // Rafael's rule: Tidy never reads, scans or cleans Downloads, for any feature.
+            home.appendingPathComponent("Downloads"),
             home.appendingPathComponent("Library/Keychains"),
             home.appendingPathComponent("Library/Mail"),
             home.appendingPathComponent("Pictures/Photos Library.photoslibrary"),

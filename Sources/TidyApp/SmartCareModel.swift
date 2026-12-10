@@ -14,18 +14,16 @@ final class SmartCareModel: ObservableObject {
         case done(CleanResult)
     }
 
-    /// The Junk and Trash Mail card: whether Mail is marking the messages, and what came of it.
-    enum MailJunkStatus: Equatable {
-        case ready
-        case marking
-        case finished(MailJunk.Outcome)
-    }
-
     @Published private(set) var phase: Phase = .idle
     /// The junk the last scan found, with your ticks. What's safe to remove starts ticked.
     @Published private(set) var cleanup: [ScanItem] = []
-    @Published private(set) var mailJunk: MailJunkStatus = .ready
     @Published var errorMessage: String?
+    @Published private(set) var cacheWarnings: [String] = []
+
+    @Published private(set) var temporaryCleanup: [PackageMaintenancePlan] = []
+    @Published var includeTemporaryCleanup = true
+    @Published private(set) var temporaryCleanupResult = PackageMaintenance.Completion()
+    private let maintenance = PackageMaintenance()
 
     let store: QuarantineStore
     private var task: Task<Void, Never>?
@@ -36,21 +34,44 @@ final class SmartCareModel: ObservableObject {
 
     var cleanupGroups: [CategorySummary] { cleanup.groupedByCategory() }
     var selectedCleanup: [ScanItem] { cleanup.filter(\.isSelected) }
-    var allCleanupSelected: Bool { !cleanup.isEmpty && cleanup.allSatisfy(\.isSelected) }
+    var hasCleanup: Bool { !cleanup.isEmpty || !temporaryCleanup.isEmpty }
+    var hasSelectedCleanup: Bool { !selectedCleanup.isEmpty || !selectedTemporaryCleanup.isEmpty }
+    var selectedTemporaryCleanup: [PackageMaintenancePlan] { includeTemporaryCleanup ? temporaryCleanup : [] }
+    var allCleanupSelected: Bool {
+        hasCleanup && cleanup.allSatisfy(\.isSelected) && (temporaryCleanup.isEmpty || includeTemporaryCleanup)
+    }
+    var selectionSummary: String {
+        let ordinary = selectedCleanup.selectionSummary(verb: "clean")
+        guard !selectedTemporaryCleanup.isEmpty else { return ordinary }
+        return selectedCleanup.isEmpty ? "Unused temporary data and dependencies selected" : "\(ordinary) + unused temporary data and dependencies"
+    }
 
     func run() {
         task?.cancel()
-        phase = .running(step: "Starting…")
-        if case .finished = mailJunk { mailJunk = .ready }
+        phase = .running(step: "Checking temporary files…")
+        cacheWarnings = []
+        temporaryCleanup = []
+        includeTemporaryCleanup = true
+        temporaryCleanupResult = PackageMaintenance.Completion()
         task = Task {
             do {
-                let report = try await SmartCare.standard().run { step in
+                let discovered = await PackageCacheDiscovery().discover()
+                try Task.checkCancellation()
+                let prepared = try await maintenance.prepare()
+                try Task.checkCancellation()
+                cacheWarnings = discovered.warnings + prepared.warnings
+                // Keep caches owned by native cleanup out of Quarantine, including parent buckets.
+                let homebrewRoots = prepared.managedRoots(home: FileManager.default.homeDirectoryForCurrentUser,
+                                                         caches: discovered.caches)
+                let report = try await SmartCare.standard(packageCaches: discovered.caches,
+                                                         managedPackageRoots: discovered.managedRoots + homebrewRoots).run { step in
                     Task { @MainActor in
                         if case .running = self.phase {
                             self.phase = .running(step: step)
                         }
                     }
                 }
+                temporaryCleanup = prepared.plans
                 cleanup = report.cleanup
                 phase = .report(report)
                 ReminderModel.shared.recordScan(.smartCare)
@@ -89,17 +110,19 @@ final class SmartCareModel: ObservableObject {
     }
 
     func selectAll(_ selected: Bool) {
+        includeTemporaryCleanup = selected
         for index in cleanup.indices {
             cleanup[index].isSelected = selected
         }
     }
 
-    /// Moves the items to quarantine. They come from the report's list, which is shown again if it fails.
-    func clean(_ items: [ScanItem], from report: SmartCareReport) {
+    /// Runs the confirmed selection: Quarantine first, followed by the separate temporary-data plans.
+    func clean(_ items: [ScanItem], temporaryPlans: [PackageMaintenancePlan], from report: SmartCareReport) {
         phase = .cleaning
         task = Task {
             do {
                 let result = try await AdminAwareCleaner.forApp(store: store, safePaths: report.safePaths).clean(items, dryRun: false)
+                temporaryCleanupResult = await maintenance.clean(temporaryPlans)
                 phase = .done(result)
             } catch {
                 errorMessage = error.localizedDescription
@@ -122,14 +145,11 @@ final class SmartCareModel: ObservableObject {
 
     func reset() {
         cleanup = []
+        temporaryCleanup = []
+        includeTemporaryCleanup = true
+        temporaryCleanupResult = PackageMaintenance.Completion()
+        cacheWarnings = []
         phase = .idle
     }
 
-    /// Asks Mail to mark the unread messages in Junk and Trash, in every account, as read.
-    func markMailJunkRead() {
-        mailJunk = .marking
-        Task {
-            mailJunk = .finished(await Task.detached { MailJunk().markRead() }.value)
-        }
-    }
 }

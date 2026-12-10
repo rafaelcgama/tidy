@@ -119,6 +119,7 @@ public struct LeftoverFinder: Sendable {
     func orphans(known: KnownApps, supportFolders: [String]) -> [ScanItem] {
         var items: [ScanItem] = []
         for location in Self.locations {
+            if case .never = location.orphans { continue }
             for entry in entries(in: location) {
                 let base = Self.baseName(entry.lastPathComponent).lowercased()
                 let selected: Bool
@@ -152,10 +153,10 @@ public struct LeftoverFinder: Sendable {
         guard plist.pathExtension == "plist", let job = LaunchItemReader.item(at: plist, scope: scope),
               let program = job.program, program.hasPrefix("/") else { return nil }
         let names = [Self.baseName(plist.lastPathComponent).lowercased(), job.label.lowercased()]
-        guard !names.contains(where: Self.isMacOSName) else { return nil }
+        guard !names.contains(where: Self.isMacOSName), !AutomaticScanScope.isPrivate(program) else { return nil }
         if !FileManager.default.fileExists(atPath: program) {
             // A program on a disk that isn't plugged in isn't gone.
-            guard !program.hasPrefix("/Volumes/"), PersistenceAuditor().audit([job]).isEmpty else { return nil }
+            guard PersistenceAuditor().audit([job]).isEmpty else { return nil }
             return true
         }
         let ids = names.filter(Self.looksLikeBundleID)

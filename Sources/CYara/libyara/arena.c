@@ -30,6 +30,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <assert.h>
 #include <stdarg.h>
 #include <stddef.h>
+#include <string.h>
 #include <yara/arena.h>
 #include <yara/error.h>
 #include <yara/mem.h>
@@ -136,24 +137,51 @@ static int _yr_arena_allocate_memory(
     size_t size,
     YR_ARENA_REF* ref)
 {
-  if (buffer_id > arena->num_buffers)
+  if (buffer_id >= arena->num_buffers)
     return ERROR_INVALID_ARGUMENT;
 
   YR_ARENA_BUFFER* b = &arena->buffers[buffer_id];
+
+  // Reject any allocation that would push the buffer past the largest offset
+  // that a YR_ARENA_REF can hold. Writing the test as a subtraction from the
+  // limit avoids the unsigned wrap that a plain b->used + size is subject to.
+  // b->used is always <= YR_ARENA_MAX_BUFFER_SIZE, because it starts at zero
+  // and is only ever increased at the end of this function, after the same
+  // bound has been enforced.
+  if (size > YR_ARENA_MAX_BUFFER_SIZE - b->used)
+    return ERROR_INSUFFICIENT_MEMORY;
+
+  size_t needed = b->used + size;
 
   // If the new data doesn't fit in the remaining space the buffer must be
   // re-sized. This implies moving the buffer to a different memory location
   // and adjusting the pointers listed in the relocation list.
 
-  if (b->size - b->used < size)
+  if (needed > b->size)
   {
-    size_t new_size = (b->size == 0) ? arena->initial_buffer_size : b->size * 2;
+    // Start from the current size, or from the arena's initial size for a
+    // buffer that has not been used yet, and double it until it is large
+    // enough. Every step is clamped to YR_ARENA_MAX_BUFFER_SIZE so that the
+    // doubling cannot wrap around. The previous version doubled with no upper
+    // bound and compared against a sum that could wrap, so a large enough
+    // size made it loop forever where size_t is 32 bits wide.
+    size_t new_size = (b->size == 0) ? arena->initial_buffer_size : b->size;
 
-    while (new_size < b->used + size) new_size *= 2;
+    if (new_size == 0)
+      new_size = 1;
+    else if (new_size > YR_ARENA_MAX_BUFFER_SIZE)
+      new_size = YR_ARENA_MAX_BUFFER_SIZE;
 
-    // Make sure that buffer size if not larger than 4GB.
-    if (new_size > 1ULL << 32)
-      return ERROR_INSUFFICIENT_MEMORY;
+    while (new_size < needed)
+    {
+      if (new_size > YR_ARENA_MAX_BUFFER_SIZE / 2)
+      {
+        new_size = YR_ARENA_MAX_BUFFER_SIZE;
+        break;
+      }
+
+      new_size *= 2;
+    }
 
     uint8_t* new_data = yr_realloc(b->data, new_size);
 
@@ -184,19 +212,17 @@ static int _yr_arena_allocate_memory(
                             ? new_data
                             : arena->buffers[reloc->buffer_id].data;
 
-        // reloc_address holds the address inside the buffer where the pointer
-        // to be relocated resides.
-        void** reloc_address = (void**) (base + reloc->offset);
-
         // reloc_target is the value of the relocatable pointer.
-        void* reloc_target = *reloc_address;
+        void* reloc_target;
+        memcpy(&reloc_target, base + reloc->offset, sizeof(reloc_target));
 
         if ((uint8_t*) reloc_target >= b->data &&
             (uint8_t*) reloc_target < b->data + b->used)
         {
           // reloc_target points to some data inside the buffer being moved, so
           // the pointer needs to be adjusted.
-          *reloc_address = (uint8_t*) reloc_target - b->data + new_data;
+          void* new_target = (uint8_t*) reloc_target - b->data + new_data;
+          memcpy(base + reloc->offset, &new_target, sizeof(new_target));
         }
 
         reloc = reloc->next;
@@ -235,6 +261,9 @@ int yr_arena_create(
     size_t initial_buffer_size,
     YR_ARENA** arena)
 {
+  if (num_buffers == 0 || num_buffers > YR_MAX_ARENA_BUFFERS)
+    return ERROR_INVALID_ARGUMENT;
+
   YR_ARENA* new_arena = (YR_ARENA*) yr_calloc(1, sizeof(YR_ARENA));
 
   if (new_arena == NULL)
@@ -414,19 +443,33 @@ void* yr_arena_get_ptr(
     uint32_t buffer_id,
     yr_arena_off_t offset)
 {
-  assert(buffer_id < arena->num_buffers);
-  assert(offset <= arena->buffers[buffer_id].used);
-
-  if (arena->buffers[buffer_id].data == NULL)
+  // These bounds used to be checked with assert only, which makes them vanish
+  // when NDEBUG is defined, as it is for the released Windows binaries. That
+  // is not a safe default here: buffer_id and offset both come from a
+  // YR_ARENA_REF, and references restored by yr_arena_load_stream are read
+  // straight out of a file that may be attacker controlled. An out-of-range
+  // buffer_id indexed past the end of the buffers array and an out-of-range
+  // offset produced a pointer outside the buffer, so a crafted compiled rules
+  // file turned into a pointer that could be read from and written through.
+  // Returning NULL keeps the documented failure mode and fails closed.
+  if (buffer_id >= arena->num_buffers)
     return NULL;
 
-  return arena->buffers[buffer_id].data + offset;
+  YR_ARENA_BUFFER* b = &arena->buffers[buffer_id];
+
+  if (b->data == NULL || offset > b->used)
+    return NULL;
+
+  return b->data + offset;
 }
 
 yr_arena_off_t yr_arena_get_current_offset(YR_ARENA* arena, uint32_t buffer_id)
 {
-  assert(buffer_id < arena->num_buffers);
+  if (buffer_id >= arena->num_buffers)
+    return 0;
 
+  // b->used never exceeds YR_ARENA_MAX_BUFFER_SIZE, so this conversion is
+  // always exact and can never truncate to a smaller offset.
   return (yr_arena_off_t) arena->buffers[buffer_id].used;
 }
 
@@ -556,8 +599,8 @@ int yr_arena_load_stream(YR_STREAM* stream, YR_ARENA** arena)
   if (hdr.version != YR_ARENA_FILE_VERSION)
     return ERROR_UNSUPPORTED_FILE_VERSION;
 
-  if (hdr.num_buffers > YR_MAX_ARENA_BUFFERS)
-    return ERROR_INVALID_FILE;
+  if (hdr.num_buffers == 0 || hdr.num_buffers > YR_MAX_ARENA_BUFFERS)
+    return ERROR_CORRUPT_FILE;
 
   YR_ARENA_FILE_BUFFER buffers[YR_MAX_ARENA_BUFFERS];
 
@@ -595,11 +638,18 @@ int yr_arena_load_stream(YR_STREAM* stream, YR_ARENA** arena)
 
   while (yr_stream_read(&reloc_ref, sizeof(reloc_ref), 1, stream) == 1)
   {
+    if (reloc_ref.buffer_id >= new_arena->num_buffers)
+    {
+      yr_arena_release(new_arena);
+      return ERROR_CORRUPT_FILE;
+    }
+
     YR_ARENA_BUFFER* b = &new_arena->buffers[reloc_ref.buffer_id];
 
-    if (reloc_ref.buffer_id >= new_arena->num_buffers ||
-        reloc_ref.offset > b->used - sizeof(void*) ||
-        b->data == NULL)
+    if (b->data == NULL ||
+        b->used < sizeof(YR_ARENA_REF) ||
+        b->used > b->size ||
+        reloc_ref.offset > b->used - sizeof(YR_ARENA_REF))
     {
       yr_arena_release(new_arena);
       return ERROR_CORRUPT_FILE;
@@ -608,6 +658,18 @@ int yr_arena_load_stream(YR_STREAM* stream, YR_ARENA** arena)
     YR_ARENA_REF ref;
 
     memcpy(&ref, b->data + reloc_ref.offset, sizeof(ref));
+
+    // ref is the relocation target read from the loaded buffer, so its
+    // buffer_id and offset come straight from the stream. yr_arena_get_ptr
+    // only guards them with assert, which is a no-op under NDEBUG and would
+    // index past the buffers array, so reject an out-of-range target here.
+    if (!YR_ARENA_IS_NULL_REF(ref) &&
+        (ref.buffer_id >= new_arena->num_buffers ||
+         ref.offset > new_arena->buffers[ref.buffer_id].used))
+    {
+      yr_arena_release(new_arena);
+      return ERROR_CORRUPT_FILE;
+    }
 
     void* reloc_ptr = yr_arena_ref_to_ptr(new_arena, &ref);
 

@@ -59,6 +59,26 @@ final class MailJunkTests: XCTestCase {
         XCTAssertEqual(MailJunk(osascript: tmp.appendingPathComponent("missing")).markRead(), .failed("Tidy couldn't ask Mail."))
     }
 
+    func testReportsPartialMailboxFailures() throws {
+        XCTAssertEqual(MailJunk(osascript: try osascript(prints: "12:2\n")).markRead(),
+                       .partiallyMarked(marked: 12, failedChecks: 2))
+        XCTAssertEqual(MailJunk(osascript: try osascript(prints: "0:1\n")).markRead(),
+                       .partiallyMarked(marked: 0, failedChecks: 1))
+    }
+
+    func testReportsACompleteStructuredResult() throws {
+        XCTAssertEqual(MailJunk(osascript: try osascript(prints: "12:0\n")).markRead(), .marked(12))
+    }
+
+    func testMalformedAndNegativeCountsAreNotSuccess() throws {
+        for answer in ["-1", "12:-1", "12:bad", "12:0:1", ""] {
+            if case .failed = MailJunk(osascript: try osascript(prints: answer)).markRead() {
+                continue
+            }
+            XCTFail("Malformed Mail output was accepted: \(answer)")
+        }
+    }
+
     #if os(macOS)
     func testScriptCompilesWithMailsDictionary() throws {
         let compiled = tmp.appendingPathComponent("junk.scpt")

@@ -231,7 +231,7 @@ final class LeftoversTests: XCTestCase {
         XCTAssertTrue(none.isEmpty, "\(found(none))")
     }
 
-    func testSystemJunkListsLeftoversAndInstallersInDownloads() async throws {
+    func testSystemJunkListsLeftoversWithoutScanningDownloads() async throws {
         let home = tmp.appendingPathComponent("home")
         try entry("Saved Application State/com.tidytest.removed.savedState", directory: true)
         let installer = home.appendingPathComponent("Downloads/Removed.dmg")
@@ -239,27 +239,18 @@ final class LeftoversTests: XCTestCase {
 
         let scanner = CombinedScanner.systemJunk(home: home, systemLocations: [], applicationFolders: [], systemLibrary: nil)
         let items = try await scanner.scan { _ in }
-        XCTAssertEqual(Set(items.map(\.category)), [LeftoverFinder.orphanCategory, DownloadedInstallersScanner.category])
-        XCTAssertTrue(scanner.safePaths.permits(installer))
+        XCTAssertEqual(Set(items.map(\.category)), [LeftoverFinder.orphanCategory])
+        XCTAssertFalse(scanner.safePaths.permits(installer))
         XCTAssertTrue(scanner.safePaths.permits(library.appendingPathComponent("Saved Application State/com.tidytest.removed.savedState")))
         XCTAssertFalse(scanner.safePaths.permits(home.appendingPathComponent("Downloads/notes.txt")))
     }
 
-    func testInstallersInDownloadsAreSelectedAWeekAfterTheDownload() async throws {
-        let downloads = tmp.appendingPathComponent("Downloads")
-        let old = try entry("Old.dmg", in: downloads)
-        try fm.backdate(old, days: 10)
-        try entry("New.PKG", in: downloads)
-        try entry("Xcode.xip", in: downloads)
-        try entry("notes.txt", in: downloads)
-        try entry("Photos.zip", in: downloads)
-
-        let scanner = DownloadedInstallersScanner(folder: downloads)
-        let items = try await scanner.scan { _ in }
-        XCTAssertEqual(Dictionary(uniqueKeysWithValues: items.map { ($0.url.lastPathComponent, $0.isSelected) }),
-                       ["Old.dmg": true, "New.PKG": false, "Xcode.xip": false])
-        XCTAssertTrue(scanner.safePaths.permits(old))
-        XCTAssertFalse(scanner.safePaths.permits(downloads.appendingPathComponent("notes.txt")))
-        XCTAssertFalse(scanner.safePaths.permits(downloads))
+    func testDownloadsIsNeverTouched() {
+        let downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+        XCTAssertTrue(SafePaths.defaultForbidden.contains(downloads))
+        XCTAssertTrue(MalwareScanner.defaultExcluded.contains(downloads))
+        let everything = SafePaths(allowedRoots: [FileManager.default.homeDirectoryForCurrentUser])
+        XCTAssertFalse(everything.permits(downloads))
+        XCTAssertFalse(everything.permits(downloads.appendingPathComponent("Old.dmg")))
     }
 }

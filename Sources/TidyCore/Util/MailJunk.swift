@@ -7,6 +7,8 @@ public struct MailJunk: Sendable {
     public enum Outcome: Equatable, Sendable {
         /// How many messages Mail marked as read.
         case marked(Int)
+        /// Some mailbox checks failed, so the count does not imply that every account was updated.
+        case partiallyMarked(marked: Int, failedChecks: Int)
         /// macOS didn't let Tidy control Mail.
         case notAllowed
         /// Mail didn't mark them, with what it said.
@@ -52,7 +54,7 @@ public struct MailJunk: Sendable {
         "    end try",
         "  end repeat",
         "  if missedBoxes = (count of theBoxes) then error \"Mail has no Junk or Trash mailbox it could open.\"",
-        "  return markedCount",
+        "  return (markedCount as text) & \":\" & (missedBoxes as text)",
         "end tell",
     ]
 
@@ -71,7 +73,14 @@ public struct MailJunk: Sendable {
             return error.code == -1743 ? .notAllowed : .failed(error.message)
         }
         let answer = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let count = Int(answer) else { return .failed("Mail answered \"\(answer)\".") }
+        let parts = answer.split(separator: ":", omittingEmptySubsequences: false)
+        guard (1...2).contains(parts.count), let count = Int(parts[0]), count >= 0 else {
+            return .failed("Mail answered \"\(answer)\".")
+        }
+        if parts.count == 2 {
+            guard let failed = Int(parts[1]), failed >= 0 else { return .failed("Mail answered \"\(answer)\".") }
+            if failed > 0 { return .partiallyMarked(marked: count, failedChecks: failed) }
+        }
         return .marked(count)
     }
 }

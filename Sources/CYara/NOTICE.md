@@ -1,11 +1,15 @@
 # libyara in Tidy
 
-`libyara/` is libyara 4.5.4, the library of [YARA](https://virustotal.github.io/yara/) by The YARA
-Authors. It was taken from the yara-python 4.5.4 source release on PyPI
-(`yara_python-4.5.4.tar.gz`, SHA-256 `4c682170f3d5cb3a73aa1bd0dc9ab1c0957437b937b7a83ff6d7ffd366415b9c`),
-which carries libyara's source under `yara/libyara`.
+`libyara/` is libyara 4.6.0, the library of [YARA](https://virustotal.github.io/yara/) by The YARA
+Authors. It was taken directly from the upstream v4.6.0 release commit
+`6d47342e825e59f5d8f20874d0778332bcec83a6`:
+https://github.com/VirusTotal/yara/releases/tag/v4.6.0
 
-No libyara file was changed. Parts Tidy doesn't build were left out: the command-line tools, the
+The source archive at
+`https://codeload.github.com/VirusTotal/yara/tar.gz/6d47342e825e59f5d8f20874d0778332bcec83a6`
+has SHA-256 `11666135c1ca672f3c694f96638d18711a76c0c3b76f99e2763bc7a87153d504`.
+
+Only line endings and trailing whitespace were normalized in vendored libyara files. Parts Tidy doesn't build were left out: the command-line tools, the
 `cuckoo`, `magic`, `demo` and `pb_tests` modules, the PE Authenticode parser (it needs OpenSSL),
 and the process-memory scanners other than `proc/none.c` (Tidy only scans files).
 

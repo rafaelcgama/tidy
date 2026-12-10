@@ -114,6 +114,21 @@ public enum SecureFileOps {
         }
     }
 
+    /// A private scratch folder under a verified user-owned (or root-owned sticky) temp hierarchy.
+    public static func privateTemporaryDirectory(prefix: String) throws -> URL {
+        let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_".utf8)
+        guard !prefix.isEmpty, prefix.utf8.count <= 40, prefix.utf8.allSatisfy({ allowed.contains($0) }) else {
+            throw Failure(path: prefix, code: EINVAL, message: "not a safe temporary-folder prefix")
+        }
+        let temporaryPath = FileManager.default.temporaryDirectory.path
+        guard let canonical = realPath(temporaryPath) else { throw failure(temporaryPath) }
+        try prepareTrustedFolder(canonical, owner: geteuid())
+        let directory = URL(fileURLWithPath: canonical).appendingPathComponent(prefix + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                 attributes: [.posixPermissions: 0o700])
+        return directory
+    }
+
     // MARK: - Internals
 
     private static func checkTrusted(_ fd: Int32, path: String, owner: UInt32) throws {

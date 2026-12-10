@@ -6,10 +6,21 @@ Tidy is a native Mac app for macOS 13 Ventura or later, on Apple silicon and Int
 
 ## Recent updates
 
+### 1.1.0
+
+- Compact **Eject All** and **Mark Junk Read** buttons side by side in the menu bar. Mark Junk and Trash as read without running a scan.
+- **Smart Care** includes supported temporary-data cleanup in its normal scan and single cleanup confirmation, with technical details tucked away. Homebrew dependencies it no longer needs are included in the same cleanup.
+- More npm, pip and Yarn cache locations, including supported configured locations, while keeping tool-managed stores out of ordinary cleanup.
+- Stronger installer verification and recoverable app replacement, bounded HTTPS update checks, and the security-fixed YARA 4.6.0 engine.
+- Tidy never opens your Downloads folder: Smart Care and Quick Scan no longer look there, and a malware scan skips it even if you choose it.
+- Tidy runs only as Tidy.app, so macOS lists it once, as **Tidy** with its icon.
+
+### Earlier releases
+
 The latest feature PRs, merged on December 9, 2026, add:
 
 - [**Smart Care, Uninstaller and Homebrew improvements (#3)**](https://github.com/rafaelcgama/tidy/pull/3): empty Finder's Trash after confirmation, clearer cache selection guidance, a refresh button for the app list, and Homebrew cask and formula updates with **Update All**, pinned-package handling and clearer errors. Mail actions explicitly target macOS's built-in Mail app.
-- [**Eject All External Drives (#4)**](https://github.com/rafaelcgama/tidy/pull/4): safely eject external storage from the menu bar panel, with startup-drive protection, feedback for busy drives and a **Safe to unplug** message after successful ejection.
+- [**Eject All External Drives (#4)**](https://github.com/rafaelcgama/tidy/pull/4): safely eject external storage from the menu bar panel, with startup-drive protection, feedback for busy drives and feedback after successful ejection.
 
 ## Install
 
@@ -19,7 +30,7 @@ The latest feature PRs, merged on December 9, 2026, add:
 
 The first time you open it, macOS says it can't check Tidy for malware, because Tidy isn't signed with a paid Apple Developer ID. Click **Done**, open **System Settings › Privacy & Security**, scroll down, click **Open Anyway** next to the message about Tidy, and confirm with your password. You only do this once.
 
-If you'd rather use Terminal, this downloads and opens the disk image without that warning:
+To download and open the same disk image from Terminal:
 
 ```sh
 curl -fL -o ~/Downloads/Tidy.dmg https://github.com/rafaelcgama/tidy/releases/latest/download/Tidy.dmg && open ~/Downloads/Tidy.dmg
@@ -27,7 +38,7 @@ curl -fL -o ~/Downloads/Tidy.dmg https://github.com/rafaelcgama/tidy/releases/la
 
 ### Update
 
-Tidy checks for a new version when it starts, and Smart Care and the menu bar panel say when one is out. To check now, choose **Tidy › Check for Updates…** while Tidy's window is open, or **Check for Updates…** from the ⚙ menu in the menu bar panel. The Software Update window shows what's new. **Install Update** downloads the new Tidy, checks it, replaces the old one and opens it again. Nothing is installed until you click, and your settings and Quarantine are kept.
+Tidy checks for a new version when it starts, and Smart Care and the menu bar panel say when one is out. To check now, choose **Tidy › Check for Updates…** while Tidy's window is open, or **Check for Updates…** from the ⚙ menu in the menu bar panel. The Software Update window shows what's new. **Install Update** downloads the new Tidy, checks the installer size and SHA-256 digest against its GitHub release, checks the app's identity and code signature, replaces the old one and opens it again. Developer ID–signed copies also require the update to be signed by the same team. A failed replacement restores the previous app when possible. Nothing is installed until you click, and your settings and Quarantine are kept.
 
 Updates are detected by build number, so a newer build can appear even when its public version is the same. In that case, the update window shows both build numbers to tell them apart.
 
@@ -40,21 +51,22 @@ Updates are detected by build number, so a newer build can appear even when its 
 
 ## How Tidy works
 
-- **You see everything first.** Cleanup, app removal and malware quarantine show the exact items and their sizes before anything moves. For Finder's Trash, use **Open Trash** to review its contents before confirming **Empty Trash…**.
-- **Cleanup can be undone.** Cleanup, app removal and malware quarantine move items to Quarantine for 30 days, where you can put them back. They are deleted for good after that, or when you delete them from Quarantine yourself. **Empty Trash…** is separate: it asks Finder to permanently delete the Trash after confirmation, without a Quarantine copy.
+- **You see everything first.** Items moving to Quarantine are listed with their sizes before anything moves. Smart Care includes unused temporary data in the same cleanup confirmation; its size may be unavailable in advance. Technical details are optional. For Finder's Trash, use **Open Trash** to review its contents before confirming **Empty Trash…**.
+- **Quarantine cleanup can be undone.** Ordinary cleanup, app removal and malware quarantine move items to Quarantine for 30 days, where you can put them back. They are deleted for good after that, or when you delete them from Quarantine yourself. **Empty Trash…** is separate: it asks Finder to permanently delete the Trash after confirmation, without a Quarantine copy. The additional temporary-data cleanup also deletes through the package manager, without a Quarantine copy; the same confirmation explains which part cannot be undone.
 - **You decide when.** Tidy never scans, cleans or updates on its own, and it never shows notifications. At most it tells you, inside Tidy, that a scan is due or that a new version is out.
 - **Speed comes first.** Caches that keep your apps fast stay: only caches nothing has used for 30 days are selected.
 - **Safe places only.** Tidy looks only in known junk locations. It never touches `/System`, files macOS protects, Keychains, Mail's files or the Photos library, and it works without Full Disk Access.
-- **Your files are yours.** Tidy doesn't hunt for big or duplicate files. From Downloads it only offers to remove old installers, and malware if a scan finds any.
+- **Your files are yours.** Tidy doesn't hunt for big or duplicate files. Tidy never opens your Downloads folder, not even for a malware scan or an update. You can choose another personal folder for a malware scan.
 
-macOS may ask you four things while you use Tidy:
+macOS may ask for permissions while you use Tidy.
 
 - **Your administrator password**, when Tidy removes something that belongs to the whole Mac, such as system caches or an app's helper in `/Library`. The optional admin helper does that without asking (see Settings).
-- **Whether Tidy may look in Downloads**, the first time Smart Care or a malware scan does.
 - **Whether Tidy may control Finder**, the first time you click **Open Trash** or **Empty Trash…**, so that Finder opens or empties the whole Trash, as the Dock does. If you don't allow it, **Open Trash** falls back to your Trash folder, which shows only what you deleted on this Mac, not in iCloud Drive or on other disks. Emptying the Trash needs Finder permission under **System Settings › Privacy & Security › Automation**.
-- **Whether Tidy may control Mail**, the first time you click **Mark Junk and Trash as Read**. If you don't allow it, Smart Care says where to turn it on later.
+- **Whether Tidy may control Mail**, the first time you click **Mark Junk and Trash as Read** in Smart Care or **Mark Junk Read** in the menu bar. This action does not require Documents access or control of System Events. If macOS blocks it, Tidy reports the failure without adding settings buttons.
 
-Because Tidy isn't signed with a Developer ID, macOS may ask the last three again after Tidy updates.
+macOS may ask for Finder or Mail access again after an ad hoc signed build is updated or rebuilt.
+
+Tidy runs from **Tidy.app** and appears as **Tidy** with its icon in macOS. Older **TidyApp** entries in Privacy & Security › Automation are saved records from earlier builds.
 
 ## The tabs
 
@@ -64,24 +76,23 @@ Each of the six tabs in the sidebar does one job.
 
 One scan for junk, login items and browser settings. The report shows:
 
-- **Cleanup:** how much junk is selected for you. **Review & Clean…** lists everything the scan found, by kind. If some leftovers of removed apps aren't selected because Tidy can't be sure about them, the report says how many.
+- **Cleanup:** how much junk is selected for you, plus any supported temporary data whose size is not known in advance. **Clean…** opens one confirmation. Click the Cleanup box to review and select files. If Tidy cannot be sure about an app leftover, it stays unselected.
 - **Trash:** **Open Trash** opens Finder's Trash, the same one the Dock opens. **Empty Trash…** asks for confirmation, then has Finder permanently delete its contents, including items on other mounted volumes. This cannot be undone through Quarantine. If Finder cannot empty it, Tidy explains where to check its permission and offers **Open Trash**. macOS keeps the Trash private from apps without Full Disk Access.
 - **Junk and Trash Mail:** **Mark Junk and Trash as Read** has macOS's built-in Mail app mark the unread messages in its Junk and Trash as read, in all your accounts, and says how many. Mail does the marking, so they show as read on your other devices too, and Tidy never opens Mail's files. If Mail isn't open, it opens.
 - **Protection:** "Nothing suspicious", or how many findings there are, with **Open Protection**.
 
-The list under **Review & Clean…** works like Quarantine's. Tick items one by one or a whole kind at once, or use **Select All**. **Clean Selected…** and **Clean All…** show exactly what moves, with sizes, before anything does. Right-click an item to reveal it in Finder, and **Report** goes back to the report.
+The cleanup list opened from the Cleanup box works like Quarantine's. Tick items one by one or a whole kind at once, or use **Select All**. **Clean…** confirms the selection, including any temporary-data cleanup, before anything changes. Right-click a file to reveal it in Finder, and **Report** goes back to the report.
 
-The review explains that **User caches** are temporary files in `~/Library/Caches` that apps can rebuild, so cleaning them is optional. A total such as **0 B of 3.5 GB** means 3.5 GB was found but none is selected. Recently used caches start unchecked.
+The file list shows how much is selected and marks unchecked groups as **Not selected**. Warnings explain which items may still be useful. User caches are temporary data apps can rebuild; recently changed caches start unchecked.
 
-After cleaning, Smart Care shows how much was moved to Quarantine, with **Undo**. Its start screen shows when you last scanned, a reminder when a scan is due, and a new version of Tidy when there is one.
+After cleaning, Smart Care shows what moved to Quarantine and whether temporary-data cleanup completed or left anything behind. **Undo** restores only Quarantine items. Its start screen shows when you last scanned, a reminder when a scan is due, and a new version of Tidy when there is one.
 
 The scan looks for what takes up space without doing anything useful, grouped by kind:
 
 - **Your apps' caches and logs**
-- **Package manager caches:** Homebrew, npm, Yarn, pnpm, pip, Cargo, Go, Gradle, CocoaPods, Conda
+- **Package manager caches:** Homebrew, npm, Yarn, pip, Cargo, Go, Gradle, CocoaPods, Conda. Supported uv and pnpm stores are maintained by Smart Care using the tools' own pruning commands.
 - **Xcode leftovers:** DerivedData, archives, iOS device support files, simulators and their caches
 - **Old macOS installers:** the "Install macOS" apps
-- **Installers in Downloads:** .dmg, .pkg and .xip files that have done their job
 - **Leftovers of removed apps:** what deleted apps left in your Library and in `/Library` for all users: settings, saved data, window state, web caches, cookies, startup items and the helpers they run, and folders named after the app's maker once none of its apps is left (a "VMware" folder, say)
 - **System caches, logs and crash reports**, which need your administrator password
 
@@ -90,12 +101,21 @@ What's selected for you is what's safe to remove:
 - caches, Xcode build files and simulator caches nothing has used for 30 days, and your apps' logs
 - simulators Xcode can no longer run
 - macOS installers for the version you run or an older one, since Apple lets you download them again
-- installers in Downloads once they're a week old
 - of removed apps' leftovers, only what can't matter: startup items whose program is gone (they start nothing), window state, web caches, cookies and recent-documents lists
 
-Everything else is listed for you to tick, and system junk is never selected for you.
+System caches, logs and crash reports are listed but never selected for you, because removing them needs your administrator password; tick them yourself if you want them gone. Recent entries, saved archives and uncertain leftovers stay unchecked with warnings. Protected macOS files remain excluded.
 
-An app counts as installed wherever it is: in Applications, in your own Applications folder, or anywhere else Spotlight finds it, along with the extensions and helpers inside it. Files an app maker's apps share, such as updaters, stay while any app from that maker is installed. What Tidy can't be sure about is listed but not selected, because an app kept somewhere Tidy can't see looks removed. Removed apps' containers are left alone, because macOS asks before an app looks inside another app's container.
+An app counts as installed wherever it is: in Applications, in your own Applications folder, or anywhere else Spotlight has indexed its bundle ID. Tidy reads embedded helper IDs in standard application folders. Files an app maker's apps share, such as updaters, stay while any app from that maker is installed. What Tidy can't be sure about is listed but not selected, because an app kept somewhere Tidy can't see looks removed. Removed apps' containers are left alone, because macOS asks before an app looks inside another app's container.
+
+#### Temporary files
+
+Smart Care checks installed tools during its normal scan and includes supported temporary-data cleanup in the same result. There is no separate developer screen or tool-by-tool workflow. Choose **Clean…** from the report, then confirm once. Click the Cleanup box for optional file selection. **Unused files and dependencies** can be included or excluded as a single group in the cleanup list alongside caches, logs and app leftovers. No cleanup runs during scanning.
+
+Ordinary files move to Quarantine. Additional temporary data is cleared permanently by Homebrew, uv or pnpm, including Homebrew dependencies it no longer needs, and the confirmation clearly says that this part cannot be undone. uv and pnpm do not provide an itemized preview or a reliable reclaimable-size estimate. The displayed file total excludes that unknown amount. Apps may need to download or rebuild removed cache data later. Homebrew autoremove is included only for dependencies Homebrew reports are no longer needed by its installed packages. It does not uninstall explicitly requested packages.
+
+Tidy rechecks each plan immediately before cleaning; changed or expired plans are skipped, and failures remain visible in the result. Undo restores only Quarantine items. Tidy's own Homebrew updater and cleanup cannot run Homebrew concurrently.
+
+Smart Care also asks installed tools for configured cache locations. Homebrew, npm, pip and Yarn locations are accepted only inside dedicated cache folders under your home directory: `~/Library/Caches`, `~/.cache`, `~/.npm` and `~/.yarn`. Symlinks into projects or personal-data folders are skipped. Native stores and Homebrew caches handled by the tool are excluded from ordinary Quarantine cleanup to prevent overlapping actions.
 
 ### Uninstaller
 
@@ -115,7 +135,7 @@ Smart Care finds what apps you already deleted left behind.
 
 **Check for Updates** finds newer versions of your apps and Homebrew packages. **Apps** and **Homebrew** each show an update count and can be collapsed; Tidy remembers which sections you leave open.
 
-- **Apps that update themselves (Sparkle):** **Release Notes** shows what's new, and **Open App to Update** opens the app so its own updater installs it. Betas and versions that need a newer macOS are skipped.
+- **Apps that update themselves (Sparkle):** **Release Notes** shows what's new, and **Open App to Update** opens the app so its own updater installs it. Only HTTPS feeds are checked; betas and versions that need a newer macOS are skipped. Checks run at most four at once, with bounded feed sizes.
 - **Homebrew packages:** separate **Casks** (applications and SDKs) and **Formulae** (tools and libraries) groups show installed and available versions. **Update** installs one package's update; **Update All** updates all listed packages that are not pinned. Packages pinned in Homebrew are marked **Pinned** and kept at their current version. The check includes casks that update themselves, too.
 
 Tidy asks Homebrew for the list again after an update or batch of updates and reports failures or packages that still need updating. If a Homebrew check fails, it shows the error and keeps the last successful list, when available, instead of claiming everything is up to date. Checking and Homebrew update buttons are disabled while Homebrew updates run.
@@ -128,7 +148,7 @@ Everything that could harm your Mac or watch you, on one screen.
 
 **Malware** checks your files against Apple's own malware list: the XProtect rules macOS uses, which Apple keeps up to date. Tidy reads them from your Mac and runs them with the YARA engine.
 
-- **Quick Scan:** Downloads, your apps, what starts at login or boot, and the shared and temporary folders
+- **Quick Scan:** your apps, what starts at login or boot, and the shared and temporary folders
 - **Scan Folders or Files…:** only what you choose
 
 Each threat shows where it is and what it matched. Tick threats or use **Select All** in the bar under the list: **Quarantine Selected…** and **Quarantine All…** move them where they can't run, and you can put them back if it was a mistake. Apple's list is mentioned only if something is wrong with it. Files over 128 MB and files stored only in iCloud aren't read.
@@ -161,7 +181,7 @@ When RAM or hard drive space runs low, a tip says what to do. **What starts with
 
 ### Quarantine
 
-Everything Tidy removed in the last 30 days, one entry per clean, with how many items and how much space:
+Items Tidy moved to Quarantine in the last 30 days, one entry per clean, with how many items and how much space:
 
 - **Put Back Selected** returns the ticked entries to where they came from. It never overwrites a file that has reappeared since.
 - **Delete Selected…** and **Delete All…** delete for good, after a confirmation that lists every item and its size.
@@ -180,7 +200,9 @@ Tidy lives in the menu bar, like other menu bar apps: it shows CPU and RAM use t
 - **Tidy Help**, which opens this guide
 - **About Tidy:** the version and build you have, links to this guide and the release notes, and the licenses of the code Tidy includes
 
-**Eject All External Drives**, below the usage bars, safely ejects connected USB and Thunderbolt storage drives and memory cards in one click, including every volume on each drive. Wait for **Safe to unplug** before disconnecting cables. If a drive is busy, Tidy leaves it connected, reports the problem, and lets you close the files or apps using it and try again. Tidy never forces an unmount, and skips the startup drive. The button applies to storage drives; displays, keyboards and other peripherals do not need ejection.
+**Eject All** requests normal ejection for mounted external drives and cards, user-mounted disk images and network shares. Tidy checks the mount list again and names anything still mounted or busy. It checks device metadata without browsing files on external drives. The button acts on storage and requires no Finder or Accessibility permission. For an iPad or iPhone syncing with Finder, finish the sync or backup and use Finder’s ⏏ before unplugging.
+
+Beside it, **Mark Junk Read** marks unread messages in macOS Mail's Junk and Trash as read across all accounts. It opens Mail if needed and requires no Smart Care scan. Each button shows progress independently; results and permission errors appear below the row. Incomplete Mail actions report the successful count and failed mailbox checks instead of claiming every account was updated. The Mail action is shared with Smart Care so the two places cannot start competing requests.
 
 While Tidy's window is open, Tidy is also in the Dock and has its menus at the top of the screen, like any app. Closing the window takes it out of the Dock and keeps it running in the menu bar, and when Tidy opens at login it starts there, with no window.
 
@@ -200,6 +222,15 @@ While Tidy's window is open, the **Tidy** menu has **About Tidy**, **Check for U
 - **What needed administrator rights:** `/Library/Application Support/Tidy/Quarantine`
 - **Your own malware rules:** `~/Library/Application Support/Tidy/Signatures`
 
+## Security scope
+
+Tidy's cleanup and checks are tools you run explicitly. They do not guarantee that your Mac is free of malware or immune to exploits.
+
+- The optional administrator helper accepts only the Tidy application signed by the same Apple developer team and limits filesystem operations to its allowlist. Without it, macOS asks for an administrator password when required.
+- Self-updates require HTTPS metadata and installer URLs from this repository, the published installer size and SHA-256 digest, and a valid matching app bundle and build. Signed copies also enforce the same signing team. Update checks do not keep a disk cache or cookies.
+- The standard download is signed ad hoc, so it has no Apple-certified publisher identity or notarization. Its updater still relies on the security of the GitHub repository and release account. A Developer ID–signed and notarized build gives stronger publisher verification.
+- The bundled YARA engine and its upstream commit are documented in `Sources/CYara/NOTICE.md`. Tools are launched from trusted local paths without shell interpolation, and code-loading environment overrides are removed from package-tool invocations.
+
 ## Working on Tidy
 
 ### Requirements
@@ -212,10 +243,10 @@ While Tidy's window is open, the **Tidy** menu has **About Tidy**, **Check for U
 ```sh
 git clone https://github.com/rafaelcgama/tidy.git
 cd tidy
-open Package.swift
+NO_OPEN=1 scripts/make-app.sh
 ```
 
-In Xcode, choose the **TidyApp** scheme and **My Mac**, then press ⌘R. Xcode runs whatever branch is checked out. Runs from Xcode have no app bundle, so they show in the Dock as a plain program (exec) even with the window closed, while the installed Tidy leaves the Dock when its window closes.
+Quit Tidy before replacing it. Install `build/Tidy.app` in Applications and open **Tidy** there. For debugging, open `Package.swift` in Xcode and attach the debugger to the running Tidy process.
 
 ### Test
 
@@ -259,6 +290,8 @@ Included in the app at `Tidy.app/Contents/Helpers/tidy`, or run it with `swift r
 | `tidy quarantine` | lists what's in Quarantine |
 | `tidy restore <batch-id>` | puts a quarantined batch back |
 
+Configured package-cache discovery and integrated temporary-data cleanup are app features. The CLI scans the standard cache locations and does not run the new pruning actions.
+
 ### Project layout
 
 | Path | What's there |
@@ -267,13 +300,13 @@ Included in the app at `Tidy.app/Contents/Helpers/tidy`, or run it with `swift r
 | `Sources/TidyCore` | all the logic: scanners, cleaning, Quarantine, the allowlist of safe paths, the malware scanner, update checks, system monitoring |
 | `Sources/TidyHelper` | the optional admin helper |
 | `Sources/tidy` | the command-line tool |
-| `Sources/CYara` | libyara 4.5.4, the YARA engine, with its licenses in `NOTICE.md` |
+| `Sources/CYara` | libyara 4.6.0, the YARA engine, with its licenses in `NOTICE.md` |
 | `Tests/TidyCoreTests` | the tests (XCTest) |
 | `Resources` | the icon, `Info.plist`, the app's entitlements and the helper's launchd file |
 | `scripts` | `make-app.sh` (app and .dmg), `check.sh` (build and test), `make-icon.py` (icon) |
 | `VERSION` | Tidy's version number |
 | `AGENTS.md` | instructions for evaluating version changes, preparing release notes and keeping this guide current |
-| `.github/workflows/build.yml` | tests and builds pushes to `main` and `dev/**`, and publishes each push to `main` as a release |
+| `.github/workflows/build.yml` | tests and builds pushes to `main` and `dev/**` plus PRs targeting `main`, and publishes each successful push to `main` as a release |
 
 ### Tech stack
 
@@ -282,9 +315,9 @@ Included in the app at `Tidy.app/Contents/Helpers/tidy`, or run it with `swift r
 | Language | Swift 5.10 or later |
 | Interface | SwiftUI, with AppKit where SwiftUI falls short (menu bar, Dock icon, opening apps and Finder) |
 | Build | Swift Package Manager (`Package.swift`) and Xcode |
-| Malware engine | [libyara](https://github.com/VirusTotal/yara) 4.5.4 (C), included as source, running Apple's XProtect rules |
+| Malware engine | [libyara](https://github.com/VirusTotal/yara) 4.6.0 (C), included as source, running Apple's XProtect rules |
 | System frameworks | ServiceManagement (open at login, the admin helper, System Settings links), XPC (talking to the admin helper), Security (code signatures), CoreServices (when apps were last opened), CryptoKit (SHA-256), Combine |
-| macOS tools it runs | `launchctl` (stops and restarts startup items it moves), `pkgutil` (what an installer package put on the Mac), `mdfind` (apps installed outside Applications), `brew` (Homebrew updates), `osascript` (the administrator password prompt, asking Finder to open or empty the Trash and asking Mail to mark junk and trash as read), `diskutil` (listing and safely ejecting external drives), `hdiutil`, `codesign` and `ditto` (installing an update), `open` |
+| macOS tools it runs | `launchctl` (stops and restarts startup items it moves), `pkgutil` (what an installer package put on the Mac), `brew` (Homebrew updates), `osascript` (the administrator password prompt, asking Finder to open or empty the Trash and asking Mail to mark junk and trash as read), `diskutil` (identifying the startup disk before an eject request), `hdiutil`, `codesign` and `ditto` (installing an update), `open` |
 | Packaging | `codesign` and `hdiutil`, optionally `notarytool` |
 | Releases | GitHub Actions |
 
@@ -292,7 +325,7 @@ There are no third-party dependencies besides libyara.
 
 ### Branches and releases
 
-`main` holds what's released. Changes are merged into `main` through pull requests. GitHub Actions tests and builds pushes to `main` and `dev/**`, attaching the disk image to each run. Every successful push to `main`, including a PR merge, publishes a release with `Tidy.dmg`, which is where **Check for Updates…** gets new builds.
+`main` holds what's released. Changes are merged into `main` through pull requests. GitHub Actions tests and builds pushes to `main` and `dev/**` plus PRs targeting `main`, attaching the disk image to each run. Build jobs have read-only repository access; a separate publishing job can create a release only after a successful push to `main`. Actions are pinned to exact upstream release commits, and checkout credentials are not persisted. Every successful push to `main`, including a PR merge, publishes a release with `Tidy.dmg`, which is where **Check for Updates…** gets new builds.
 
 Tidy has two version identifiers:
 
@@ -314,4 +347,4 @@ The merged PR's title and description become the release notes Tidy shows; direc
 
 ### Acknowledgements
 
-Tidy's malware scan runs on [YARA](https://virustotal.github.io/yara/) 4.5.4 by The YARA Authors, under the BSD 3-Clause License. One of its modules is under the Apache License 2.0. Both licenses are in `Sources/CYara/NOTICE.md` and ship inside Tidy.app, and About Tidy shows YARA's.
+Tidy's malware scan runs on [YARA](https://virustotal.github.io/yara/) 4.6.0 by The YARA Authors, under the BSD 3-Clause License. One of its modules is under the Apache License 2.0. Both licenses are in `Sources/CYara/NOTICE.md` and ship inside Tidy.app, and About Tidy shows YARA's.

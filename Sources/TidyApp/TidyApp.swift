@@ -8,9 +8,20 @@ import TidyCore
 @main
 enum TidyMain {
     static func main() {
+        // Require the app bundle before doing any work under Tidy's identity.
+        let bundle = Bundle.main
+        guard bundle.bundleURL.pathExtension == "app",
+              bundle.bundleIdentifier != nil,
+              bundle.executableURL?.lastPathComponent == "Tidy",
+              bundle.object(forInfoDictionaryKey: "CFBundleName") as? String == "Tidy",
+              bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String == "Tidy",
+              bundle.url(forResource: "AppIcon", withExtension: "icns") != nil else {
+            FileHandle.standardError.write(Data("Open Tidy.app to run Tidy. Build it from source with scripts/make-app.sh.\n".utf8))
+            exit(1)
+        }
         let arguments = CommandLine.arguments
         if arguments.count > 1, arguments[1] == AdminCommand.flag {
-            let service = PrivilegedService(policy: HelperPolicy(protectedPaths: [Bundle.main.bundleURL.path]))
+            let service = PrivilegedService(policy: HelperPolicy(protectedPaths: [bundle.bundleURL.path]))
             let (output, status) = AdminCommand.handle(arguments, service: service) ?? ("", 64)
             let handle = status == 0 ? FileHandle.standardOutput : FileHandle.standardError
             handle.write(Data((output + "\n").utf8))
@@ -112,8 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// app's menus only while it's in the Dock. With the menu bar monitor on, closing the last window leaves Tidy only
 /// in the menu bar, like other menu bar apps, and opening one brings the Dock icon and menus back. With it off,
 /// closing the window quits Tidy. Info.plist's LSUIElement starts Tidy out of the Dock, so opening at login doesn't
-/// show it there even briefly. Runs from Xcode or `swift run` have no app bundle and always stay in the Dock as a
-/// plain program, which is handier while working on Tidy.
+/// show it there even briefly.
 @MainActor
 enum DockIcon {
     nonisolated static var menuBarMonitorShown: Bool {

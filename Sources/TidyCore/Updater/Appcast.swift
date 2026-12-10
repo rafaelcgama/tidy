@@ -19,10 +19,13 @@ public struct AppcastItem: Equatable, Sendable {
 
 public enum AppcastParser {
     public static func parse(_ data: Data) -> [AppcastItem] {
+        guard data.count <= 2 * 1024 * 1024 else { return [] }
         let delegate = Delegate()
         let parser = XMLParser(data: data)
         parser.delegate = delegate
-        _ = parser.parse()
+        parser.shouldResolveExternalEntities = false
+        parser.externalEntityResolvingPolicy = .never
+        guard parser.parse() else { return [] }
         return delegate.items
     }
 
@@ -41,6 +44,20 @@ public enum AppcastParser {
         private var enclosure: [String: String] = [:]
         private var text = ""
 
+        private static func httpsURL(_ text: String) -> URL? {
+            guard let url = URL(string: text), url.scheme?.lowercased() == "https",
+                  url.host != nil, url.user == nil, url.password == nil else { return nil }
+            return url
+        }
+
+        func parser(_ parser: XMLParser, foundInternalEntityDeclarationWithName name: String, value: String?) {
+            parser.abortParsing()
+        }
+
+        func parser(_ parser: XMLParser, foundExternalEntityDeclarationWithName name: String, publicID: String?, systemID: String?) {
+            parser.abortParsing()
+        }
+
         func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                     qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
             text = ""
@@ -54,6 +71,7 @@ public enum AppcastParser {
         }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
+            guard text.utf8.count + string.utf8.count <= 64 * 1024 else { parser.abortParsing(); return }
             text += string
         }
 
@@ -62,12 +80,12 @@ public enum AppcastParser {
             if elementName == "item" {
                 inItem = false
                 let version = fields["sparkle:version"] ?? enclosure["sparkle:version"]
-                guard let version, !version.isEmpty else { return }
+                guard let version, !version.isEmpty, items.count < 500 else { parser.abortParsing(); return }
                 items.append(AppcastItem(
                     version: version,
                     shortVersion: fields["sparkle:shortVersionString"] ?? enclosure["sparkle:shortVersionString"],
-                    downloadURL: enclosure["url"].flatMap(URL.init(string:)),
-                    releaseNotesURL: fields["sparkle:releaseNotesLink"].flatMap(URL.init(string:)),
+                    downloadURL: enclosure["url"].flatMap(Self.httpsURL),
+                    releaseNotesURL: fields["sparkle:releaseNotesLink"].flatMap(Self.httpsURL),
                     minimumSystemVersion: fields["sparkle:minimumSystemVersion"],
                     channel: fields["sparkle:channel"]))
             } else {
