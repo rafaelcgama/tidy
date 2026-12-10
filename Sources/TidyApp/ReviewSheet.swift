@@ -7,6 +7,8 @@ struct ReviewSheet: View {
     let actionTitle: String
     let items: [ScanItem]
     let retentionDays: Int
+    var compactReview = false
+    var includesPermanentCleanup = false
     let onConfirm: () -> Void
     let onCancel: () -> Void
     @ObservedObject private var helper = AdminHelper.shared
@@ -16,8 +18,14 @@ struct ReviewSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
                 .font(.title2.bold())
-            Text("\(items.count) items, \(ByteFormat.string(items.totalSize)). They go to quarantine for \(retentionDays) days, so you can undo this.")
-                .foregroundStyle(.secondary)
+            if !items.isEmpty {
+                Text("\(items.count) items, \(ByteFormat.string(items.totalSize)). They go to quarantine for \(retentionDays) days, so you can undo this.")
+                    .foregroundStyle(.secondary)
+            }
+            if includesPermanentCleanup {
+                Label("Also permanently removes temporary data and dependencies that installed tools report as unused. This part cannot be undone, and its size is not available in advance. Apps may need to download or rebuild it later.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+            }
             if adminCount > 0 {
                 Label(helper.isEnabled
                       ? "\(adminCount) of them need administrator rights, so Tidy's admin helper moves those."
@@ -26,6 +34,23 @@ struct ReviewSheet: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+            if !compactReview {
+                cleanupDetails
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button(actionTitle, action: onConfirm)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 640, minHeight: compactReview ? 200 : 420)
+    }
+    @ViewBuilder
+    private var cleanupDetails: some View {
+        if !items.isEmpty {
             Table(items) {
                 TableColumn("Path") { item in
                     HStack(spacing: 4) {
@@ -52,15 +77,7 @@ struct ReviewSheet: View {
                 .width(min: 70, ideal: 80)
             }
             .frame(minHeight: 260)
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel, action: onCancel)
-                    .keyboardShortcut(.cancelAction)
-                Button(actionTitle, action: onConfirm)
-                    .keyboardShortcut(.defaultAction)
-            }
         }
-        .padding(20)
-        .frame(minWidth: 640, minHeight: 420)
     }
+
 }

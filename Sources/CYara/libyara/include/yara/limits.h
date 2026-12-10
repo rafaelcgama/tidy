@@ -171,12 +171,28 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 // Maximum input size scanned by yr_re_exec and yr_re_fast_exec
 #ifndef YR_RE_SCAN_LIMIT
-#define YR_RE_SCAN_LIMIT 1024
+#define YR_RE_SCAN_LIMIT 4096
 #endif
 
 // Maximum number of fibers
 #ifndef RE_MAX_FIBERS
 #define RE_MAX_FIBERS 1024
+#endif
+
+// Maximum code size (in bytes) emitted for a regular expression.
+#ifndef RE_MAX_CODE_SIZE
+#define RE_MAX_CODE_SIZE 32768
+#endif
+
+// Maximum number of extra range unroll iterations during atom extraction from
+// a regular expression.
+#ifndef RE_MAX_RANGE_UNROLL
+#define RE_MAX_RANGE_UNROLL 1024
+#endif
+
+// Maximum number of levels in regexp's AST.
+#ifndef RE_MAX_AST_LEVELS
+#define RE_MAX_AST_LEVELS 2000
 #endif
 
 #endif

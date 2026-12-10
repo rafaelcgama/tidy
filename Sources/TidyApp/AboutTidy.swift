@@ -49,7 +49,7 @@ struct AboutTidyWindow: View {
                     Text("Acknowledgements")
                         .bold()
                     Group {
-                        Text("Tidy's malware scan runs on YARA 4.5.4 by The YARA Authors, under this license:")
+                        Text("Tidy's malware scan runs on YARA \(YaraRules.engineVersion) by The YARA Authors, under this license:")
                         Text(Self.yaraLicense)
                         Text("YARA's .NET module is under the Apache License 2.0, a copy of which comes with Tidy in Tidy.app/Contents/Resources.")
                     }
@@ -75,14 +75,14 @@ struct AboutTidyWindow: View {
         .frame(width: 360)
     }
 
-    /// "Version 2.0.0 (202610300204)", from Info.plist; run from Xcode, "Version 2.0.0 (development)".
     static var versionLine: String {
-        guard let version = info("CFBundleShortVersionString") ?? SourceFolder.version else { return "Development version" }
-        return "Version \(version) (\(info("CFBundleVersion") ?? "development"))"
+        guard let version = info("CFBundleShortVersionString") else { return "Version unavailable" }
+        if let build = info("CFBundleVersion") { return "Version \(version) (\(build))" }
+        return "Version \(version)"
     }
 
     static var copyright: String? {
-        info("NSHumanReadableCopyright") ?? SourceFolder.info("NSHumanReadableCopyright")
+        info("NSHumanReadableCopyright")
     }
 
     private static func info(_ key: String) -> String? {
@@ -103,29 +103,4 @@ struct AboutTidyWindow: View {
 
         THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
         """
-}
-
-/// Run from Xcode, Tidy isn't an app bundle yet, so macOS knows no version or copyright for it. Debug
-/// builds take them from the project folder instead, from the VERSION and Info.plist the .dmg gets. The
-/// app itself, built with make-app.sh, has them in its Info.plist.
-enum SourceFolder {
-    #if DEBUG
-    static let root: URL? = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    #else
-    static let root: URL? = nil
-    #endif
-
-    static var version: String? {
-        root.flatMap { try? String(contentsOf: $0.appendingPathComponent("VERSION"), encoding: .utf8) }?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// A value from Resources/Info.plist, the template make-app.sh fills in.
-    static func info(_ key: String) -> String? {
-        guard let root, let data = try? Data(contentsOf: root.appendingPathComponent("Resources/Info.plist")),
-              let plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
-        else { return nil }
-        return plist[key] as? String
-    }
 }

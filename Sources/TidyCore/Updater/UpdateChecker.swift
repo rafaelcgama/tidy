@@ -22,9 +22,8 @@ public struct SparkleUpdateChecker: Sendable {
     #if os(macOS)
     public init() {
         self.init { url in
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 20
-            let (data, _) = try await URLSession.shared.data(for: request)
+            let (data, status) = try await UpdateNetwork.data(from: url, maximumBytes: 2 * 1024 * 1024)
+            guard (200..<300).contains(status) else { throw URLError(.badServerResponse) }
             return data
         }
     }
@@ -38,11 +37,12 @@ public struct SparkleUpdateChecker: Sendable {
 
     /// Apps whose feed offers a newer version than the one installed. Feeds that fail are skipped.
     public func check(_ apps: [InstalledApp], osVersion: String) async -> [AvailableUpdate] {
-        await withTaskGroup(of: AvailableUpdate?.self) { group in
-            for app in apps {
-                guard let feed = app.sparkleFeedURL, feed.scheme == "https" || feed.scheme == "http" else { continue }
+        let eligible = apps.filter { $0.sparkleFeedURL?.scheme?.lowercased() == "https" }
+        return await withTaskGroup(of: AvailableUpdate?.self) { group in
+            func enqueue(_ app: InstalledApp) {
                 group.addTask {
-                    guard let data = try? await fetch(feed),
+                    guard let feed = app.sparkleFeedURL,
+                          let data = try? await fetch(feed),
                           let latest = AppcastParser.latest(in: AppcastParser.parse(data), osVersion: osVersion)
                     else { return nil }
                     let current = app.buildVersion ?? app.version ?? "0"
@@ -50,9 +50,14 @@ public struct SparkleUpdateChecker: Sendable {
                     return AvailableUpdate(app: app, currentVersion: app.version ?? current, item: latest)
                 }
             }
+            var pending = eligible.makeIterator()
+            for _ in 0..<4 {
+                if let app = pending.next() { enqueue(app) }
+            }
             var updates: [AvailableUpdate] = []
-            for await update in group {
-                if let update { updates.append(update) }
+            while let result = await group.next() {
+                if let result { updates.append(result) }
+                if let app = pending.next() { enqueue(app) }
             }
             return updates.sorted { $0.app.name.localizedCaseInsensitiveCompare($1.app.name) == .orderedAscending }
         }
@@ -121,11 +126,7 @@ public struct HomebrewPackage: Identifiable, Hashable, Sendable {
 
 public enum Homebrew {
     /// Where brew lives on Apple silicon and Intel Macs.
-    public static var executable: URL? {
-        ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
-            .map(URL.init(fileURLWithPath:))
-            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
-    }
+    public static var executable: URL? { PackageTool.homebrew.executable() }
 
     public struct Failure: Error, LocalizedError {
         public let status: Int32
@@ -139,36 +140,42 @@ public enum Homebrew {
     /// Runs brew with arguments and returns its standard output.
     /// With `requireSuccess`, a non-zero exit status throws.
     public static func run(_ arguments: [String], requireSuccess: Bool = true) async throws -> Data {
-        guard let brew = executable else { throw CocoaError(.fileNoSuchFile) }
-        let process = Process()
-        process.executableURL = brew
-        process.arguments = arguments
-        process.environment = ProcessInfo.processInfo.environment
-        let output = Pipe()
-        let errors = Pipe()
-        process.standardOutput = output
-        process.standardError = errors
-        try process.run()
-        return try await withCheckedThrowingContinuation { continuation in
-            // Read both until brew closes them, so a large reply can't fill a pipe and stall it.
-            DispatchQueue.global().async {
-                let errorData = ErrorOutput()
-                let group = DispatchGroup()
-                group.enter()
+        try await PackageToolGate.shared.perform(.homebrew) {
+            guard let brew = executable else { throw CocoaError(.fileNoSuchFile) }
+            let process = Process()
+            process.executableURL = brew
+            process.arguments = arguments
+            process.standardInput = FileHandle.nullDevice
+            var environment = PackageTool.sanitizedEnvironment(ProcessInfo.processInfo.environment,
+                                                               additionalDirectories: [brew.deletingLastPathComponent().path])
+            environment["HOMEBREW_NO_ANALYTICS"] = "1"
+            process.environment = environment
+            let output = Pipe()
+            let errors = Pipe()
+            process.standardOutput = output
+            process.standardError = errors
+            try process.run()
+            return try await withCheckedThrowingContinuation { continuation in
+                // Read both until brew closes them, so a large reply can't fill a pipe and stall it.
                 DispatchQueue.global().async {
-                    errorData.data = errors.fileHandleForReading.readDataToEndOfFile()
-                    group.leave()
-                }
-                let data = output.fileHandleForReading.readDataToEndOfFile()
-                group.wait()
-                process.waitUntilExit()
-                if requireSuccess, process.terminationStatus != 0 {
-                    let lines = String(decoding: errorData.data, as: UTF8.self)
-                        .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                    continuation.resume(throwing: Failure(status: process.terminationStatus,
-                                                          detail: lines.suffix(3).joined(separator: "\n")))
-                } else {
-                    continuation.resume(returning: data)
+                    let errorData = ErrorOutput()
+                    let group = DispatchGroup()
+                    group.enter()
+                    DispatchQueue.global().async {
+                        errorData.data = errors.fileHandleForReading.readDataToEndOfFile()
+                        group.leave()
+                    }
+                    let data = output.fileHandleForReading.readDataToEndOfFile()
+                    group.wait()
+                    process.waitUntilExit()
+                    if requireSuccess, process.terminationStatus != 0 {
+                        let lines = String(decoding: errorData.data, as: UTF8.self)
+                            .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                        continuation.resume(throwing: Failure(status: process.terminationStatus,
+                                                              detail: lines.suffix(3).joined(separator: "\n")))
+                    } else {
+                        continuation.resume(returning: data)
+                    }
                 }
             }
         }

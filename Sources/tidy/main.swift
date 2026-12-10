@@ -7,7 +7,7 @@ usage: tidy scan                 list system junk and its size
        tidy clean                move the preselected junk to quarantine (asks first)
        tidy updates              list apps and Homebrew casks with newer versions
        tidy stats                CPU, RAM, hard drive, network and the busiest processes
-       tidy malware [path…]      check for malware (default: Downloads, apps, login items, shared and temporary folders)
+       tidy malware [path…]      check for malware (default: apps, login items, shared and temporary folders)
        tidy malware --quarantine [path…]
                                  the same, then move what it finds to quarantine (asks first)
        tidy quarantine           list what is in quarantine

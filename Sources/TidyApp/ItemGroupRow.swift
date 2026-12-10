@@ -9,6 +9,17 @@ struct ItemGroupRow: View {
     let setCategory: (String, Bool) -> Void
     @State private var expanded = false
 
+    private var selectionText: String {
+        if group.isFullySelected { return "\(ByteFormat.string(group.totalSize)) selected" }
+        if !group.items.contains(where: \.isSelected) { return "\(ByteFormat.string(group.totalSize)) · Not selected" }
+        return "\(ByteFormat.string(group.selectedSize)) of \(ByteFormat.string(group.totalSize)) selected"
+    }
+
+    private var cautionHelp: String {
+        let reasons = Array(Set(group.items.compactMap(\.caution))).sorted()
+        return (reasons + ["Expand this group to review individual items."]).joined(separator: "\n")
+    }
+
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
             ForEach(group.items) { item in
@@ -25,6 +36,11 @@ struct ItemGroupRow: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                        if let caution = item.caution {
+                            Text(caution)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
                     }
                     .help(item.url.path)
                     Spacer()
@@ -43,11 +59,18 @@ struct ItemGroupRow: View {
                     .labelsHidden()
                 Text(group.category)
                     .fontWeight(.medium)
+                if group.items.contains(where: { $0.caution != nil }) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                        .help(cautionHelp)
+                        .accessibilityLabel(cautionHelp)
+                }
                 Spacer()
-                Text("\(ByteFormat.string(group.selectedSize)) of \(ByteFormat.string(group.totalSize))")
+                Text(selectionText)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
+            .help(group.items.contains(where: { $0.caution != nil }) ? cautionHelp : group.category)
         }
     }
 }

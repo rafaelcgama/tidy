@@ -30,9 +30,11 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <assert.h>
 #include <float.h>
 #include <math.h>
+#include <stdint.h>
 #include <string.h>
 #include <yara.h>
 #include <yara/arena.h>
+#include <yara/compiler.h>
 #include <yara/endian.h>
 #include <yara/error.h>
 #include <yara/exec.h>
@@ -96,6 +98,18 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
       result = ERROR_INTERNAL_FATAL_ERROR;                        \
       break;                                                      \
     }                                                             \
+  }
+
+// Make sure that the instruction pointer stays within the code section. A
+// crafted compiled-rules file can carry a jump whose offset moves ip outside
+// the code buffer, and the dispatch loop would then read the opcode out of
+// bounds.
+#define ensure_within_code(x)              \
+  if ((x) < code_start || (x) >= code_end) \
+  {                                        \
+    stop = true;                           \
+    result = ERROR_INTERNAL_FATAL_ERROR;   \
+    break;                                 \
   }
 
 #define check_object_canary(o)           \
@@ -419,7 +433,14 @@ int yr_execute_code(YR_SCAN_CONTEXT* context)
 {
   YR_DEBUG_FPRINTF(2, stderr, "+ %s() {\n", __FUNCTION__);
 
-  const uint8_t* ip = context->rules->code_start;
+  const uint8_t* code_start = context->rules->code_start;
+  const uint8_t* ip = code_start;
+
+  // One byte past the last instruction of the code section, used by
+  // ensure_within_code to reject a jump that leaves the code buffer.
+  const uint8_t* code_end = code_start +
+                            yr_arena_get_current_offset(
+                                context->rules->arena, YR_CODE_SECTION);
 
   YR_VALUE mem[MEM_SIZE];
   YR_VALUE args[YR_MAX_FUNCTION_ARGS];
@@ -460,6 +481,9 @@ int yr_execute_code(YR_SCAN_CONTEXT* context)
 
   yr_get_configuration_uint32(YR_CONFIG_STACK_SIZE, &stack.capacity);
 
+  if ((size_t) stack.capacity > SIZE_MAX / sizeof(YR_VALUE))
+    return ERROR_INSUFFICIENT_MEMORY;
+
   stack.sp = 0;
   stack.items = (YR_VALUE*) yr_malloc(stack.capacity * sizeof(YR_VALUE));
 
@@ -485,6 +509,10 @@ int yr_execute_code(YR_SCAN_CONTEXT* context)
 
   while (!stop)
   {
+#if YR_PARANOID_EXEC
+    ensure_within_code(ip);
+#endif
+
     // Read the opcode from the address indicated by the instruction pointer.
     opcode = *ip;
 
@@ -577,6 +605,17 @@ int yr_execute_code(YR_SCAN_CONTEXT* context)
       // items in reverse order.
       pop(r1);
 
+      // The count comes from the compiled rules and a hand-crafted file can
+      // set it to a value that overflows the allocation size below or makes
+      // the loop pop past the stack. It can't be larger than the number of
+      // items currently on the stack.
+      if (r1.i < 0 || (uint64_t) r1.i > stack.sp)
+      {
+        result = ERROR_INTERNAL_FATAL_ERROR;
+        stop = true;
+        break;
+      }
+
       r3.p = yr_notebook_alloc(
           it_notebook, sizeof(YR_ITERATOR) + sizeof(uint64_t) * (size_t) r1.i);
 
@@ -610,6 +649,17 @@ int yr_execute_code(YR_SCAN_CONTEXT* context)
           __FUNCTION__);
 
       pop(r1);
+
+      // One extra value (the undefined string) is popped below, so the count
+      // must be strictly smaller than the number of items on the stack. A
+      // hand-crafted count would otherwise overflow the allocation or pop past
+      // the stack.
+      if (r1.i < 0 || (uint64_t) r1.i >= stack.sp)
+      {
+        result = ERROR_INTERNAL_FATAL_ERROR;
+        stop = true;
+        break;
+      }
 
       r3.p = yr_notebook_alloc(
           it_notebook,
@@ -647,6 +697,16 @@ int yr_execute_code(YR_SCAN_CONTEXT* context)
           __FUNCTION__);
 
       pop(r1);
+
+      // The count comes from the compiled rules and can't be larger than the
+      // number of items on the stack, otherwise the allocation below overflows
+      // or the loop pops past the stack.
+      if (r1.i < 0 || (uint64_t) r1.i > stack.sp)
+      {
+        result = ERROR_INTERNAL_FATAL_ERROR;
+        stop = true;
+        break;
+      }
 
       r3.p = yr_notebook_alloc(
           it_notebook,
@@ -1138,9 +1198,25 @@ int yr_execute_code(YR_SCAN_CONTEXT* context)
 
       rule = &context->rules->rules_table[r1.i];
 
+#if YR_PARANOID_EXEC
+      ensure_within_rules_arena(rule);
+#endif
+
       if (RULE_IS_DISABLED(rule))
       {
-        r2.i = YR_UNDEFINED;
+        // Inside a rule set, as in "N of (a, b, c)", YR_UNDEFINED is the
+        // end-of-set marker, so there a disabled rule must be pushed as "not
+        // matched". The members of a set are consecutive OP_PUSH_RULE
+        // instructions followed by OP_OF or OP_OF_PERCENT.
+        const uint8_t* next = ip;
+
+        while (next < code_end && *next == OP_PUSH_RULE)
+          next += 1 + sizeof(uint64_t);
+
+        if (next < code_end && (*next == OP_OF || *next == OP_OF_PERCENT))
+          r2.i = 0;
+        else
+          r2.i = YR_UNDEFINED;
       }
       else
       {
@@ -1165,6 +1241,10 @@ int yr_execute_code(YR_SCAN_CONTEXT* context)
       assert(current_rule_idx < context->rules->num_rules);
 
       current_rule = &context->rules->rules_table[current_rule_idx];
+
+#if YR_PARANOID_EXEC
+      ensure_within_rules_arena(current_rule);
+#endif
 
       // If the rule is disabled, let's skip its code.
       bool skip_rule = RULE_IS_DISABLED(current_rule);

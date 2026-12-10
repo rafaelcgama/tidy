@@ -466,6 +466,20 @@ final class HelperTests: XCTestCase {
         XCTAssertEqual(Set(items.map(\.category)), ["Launch daemons", "Helper tools"])
         XCTAssertTrue(items.allSatisfy(\.isSelected))
     }
+    func testPrivateTemporaryFoldersHavePrivatePermissions() throws {
+        let directory = try SecureFileOps.privateTemporaryDirectory(prefix: "tidy-private-test-")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let attributes = try FileManager.default.attributesOfItem(atPath: directory.path)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o700)
+        XCTAssertEqual((attributes[.ownerAccountID] as? NSNumber)?.uint32Value, geteuid())
+    }
+
+    func testTemporaryFolderPrefixCannotEscapeItsParent() {
+        for prefix in ["../", "/tmp/escape", "bad/name", ""] {
+            XCTAssertThrowsError(try SecureFileOps.privateTemporaryDirectory(prefix: prefix))
+        }
+    }
+
 }
 
 /// Collects what a closure was called with, from any thread.
@@ -484,4 +498,6 @@ final class Recorder<Value>: @unchecked Sendable {
         defer { lock.unlock() }
         return values
     }
+
+
 }

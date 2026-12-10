@@ -18,6 +18,7 @@ struct MenuBarMonitorView: View {
     @ObservedObject var reminders: ReminderModel
     @ObservedObject var externalDrives: ExternalDriveEjectModel
     @ObservedObject var tidy = TidyUpdateModel.shared
+    @ObservedObject private var mailJunk = MailJunkModel.shared
     let navigation: AppNavigation
     @Environment(\.openWindow) private var openWindow
 
@@ -61,28 +62,54 @@ struct MenuBarMonitorView: View {
             }
             Divider()
             VStack(alignment: .leading, spacing: 8) {
-                Button(action: externalDrives.ejectAll) {
-                    HStack {
-                        Label(externalDrives.isEjecting ? "Ejecting External Drives…" : "Eject All External Drives", systemImage: "eject")
-                        Spacer(minLength: 0)
-                        if externalDrives.isEjecting {
-                            ProgressView()
-                                .controlSize(.small)
+                HStack(spacing: 8) {
+                    Button(action: externalDrives.ejectAll) {
+                        HStack(spacing: 5) {
+                            if externalDrives.isEjecting {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "eject")
+                            }
+                            Text(externalDrives.isEjecting ? "Ejecting…" : "Eject All")
                         }
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .disabled(externalDrives.isEjecting)
+                    .accessibilityLabel("Eject all mounted storage")
+                    .help("Eject mounted drives, disk images and shares. Check the result before unplugging.")
+
+                    Button(action: mailJunk.markRead) {
+                        HStack(spacing: 5) {
+                            if mailJunk.isMarking {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "envelope.open")
+                            }
+                            Text(mailJunk.isMarking ? "Marking…" : "Mark Junk Read")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .disabled(mailJunk.isMarking)
+                    .accessibilityLabel("Mark Junk and Trash as Read")
+                    .help("Mark unread messages in Mail's Junk and Trash as read, in every account. Opens Mail if needed; no scan required.")
                 }
-                .disabled(externalDrives.isEjecting)
-                .help("Safely eject all external storage drives. Drives in use are never force-unmounted.")
+                .buttonStyle(CompactQuickActionStyle())
+
                 if let feedback = externalDrives.feedback {
                     Label(feedback, systemImage: externalDrives.hasWarning ? "exclamationmark.triangle" : "checkmark.circle")
                         .font(.caption)
                         .foregroundStyle(externalDrives.hasWarning ? Color.orange : Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text(externalDrives.isEjecting ? "Wait for confirmation before unplugging." : "Safely eject USB and Thunderbolt drives and memory cards.")
+                } else if externalDrives.isEjecting {
+                    Text("Wait for confirmation before unplugging.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+                if let feedback = mailJunk.feedback {
+                    Label(feedback, systemImage: mailJunk.hasWarning ? "exclamationmark.triangle" : "envelope.open")
+                        .font(.caption)
+                        .foregroundStyle(mailJunk.hasWarning ? Color.orange : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Divider()
@@ -136,5 +163,20 @@ struct MenuBarMonitorView: View {
             openWindow(id: "main")
         }
         NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+/// Matches the approved compact preview while following macOS light and dark appearances.
+private struct CompactQuickActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12))
+            .frame(maxWidth: .infinity, minHeight: 28, maxHeight: 28)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(configuration.isPressed ? 0.7 : 1),
+                        in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+            .opacity(isEnabled ? 1 : 0.55)
     }
 }

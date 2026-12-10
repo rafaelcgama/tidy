@@ -39,10 +39,12 @@ order to avoid confusion with operating system threads.
 
 #include <assert.h>
 #include <string.h>
+#include <yara/arena.h>
 #include <yara/compiler.h>
 #include <yara/error.h>
 #include <yara/globals.h>
 #include <yara/hex_lexer.h>
+#include <yara/libyara.h>
 #include <yara/limits.h>
 #include <yara/mem.h>
 #include <yara/re.h>
@@ -90,6 +92,7 @@ typedef struct _RE_EMIT_CONTEXT
 {
   YR_ARENA* arena;
   RE_SPLIT_ID_TYPE next_split_id;
+  yr_arena_off_t start_offset;
 
 } RE_EMIT_CONTEXT;
 
@@ -140,22 +143,48 @@ RE_NODE* yr_re_node_create(int type)
   return result;
 }
 
+////////////////////////////////////////////////////////////////////////////////
+// Destroys a regular expression AST node and all its descendants iteratively.
+//
+// Instead of recursing (which can overflow the C call stack on deeply nested
+// ASTs), this flattens the subtree in-place into a FIFO queue linked through
+// `next_sibling`, where `current` is the queue head and `tail` is the queue
+// tail.
+//
 void yr_re_node_destroy(RE_NODE* node)
 {
-  RE_NODE* child = node->children_head;
-  RE_NODE* next_child;
+  RE_NODE* current = node;
+  RE_NODE* tail = node;
+  RE_NODE* next;
 
-  while (child != NULL)
+  if (node == NULL)
+    return;
+
+  // Initialize the queue with `node` as its only element. Clearing
+  // `node->next_sibling` ensures we only destroy the subtree rooted at `node`
+  // (and not any siblings `node` might have). If `node` has children, the
+  // first iteration below will overwrite `node->next_sibling` (via `tail`) to
+  // point to `node->children_head` before `current->next_sibling` is read.
+  node->next_sibling = NULL;
+
+  while (current != NULL)
   {
-    next_child = child->next_sibling;
-    yr_re_node_destroy(child);
-    child = next_child;
+    // If the current node has children, append its entire child list
+    // (`children_head` .. `children_tail`) to the end of the queue.
+    if (current->children_head != NULL)
+    {
+      tail->next_sibling = current->children_head;
+      tail = current->children_tail;
+    }
+
+    next = current->next_sibling;
+
+    if (current->type == RE_NODE_CLASS)
+      yr_free(current->re_class);
+
+    yr_free(current);
+    current = next;
   }
-
-  if (node->type == RE_NODE_CLASS)
-    yr_free(node->re_class);
-
-  yr_free(node);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -197,6 +226,7 @@ int yr_re_ast_create(RE_AST** re_ast)
     return ERROR_INSUFFICIENT_MEMORY;
 
   (*re_ast)->flags = 0;
+  (*re_ast)->levels = 0;
   (*re_ast)->root_node = NULL;
 
   return ERROR_SUCCESS;
@@ -717,14 +747,22 @@ static int _yr_re_emit(
 
   RE_NODE* child;
 
-  int16_t* split_offset_addr = NULL;
-  int16_t* jmp_offset_addr = NULL;
+  void* split_offset_addr = NULL;
+  void* jmp_offset_addr = NULL;
 
   YR_ARENA_REF instruction_ref = YR_ARENA_NULL_REF;
   YR_ARENA_REF split_offset_ref;
   YR_ARENA_REF jmp_instruction_ref;
   YR_ARENA_REF jmp_offset_ref;
   YR_ARENA_REF repeat_start_args_ref;
+
+  if (yr_arena_get_current_offset(
+          emit_context->arena, YR_RE_CODE_SECTION) -
+          emit_context->start_offset >
+      RE_MAX_CODE_SIZE)
+  {
+    return ERROR_REGULAR_EXPRESSION_TOO_LARGE;
+  }
 
   switch (re_node->type)
   {
@@ -831,21 +869,16 @@ static int _yr_re_emit(
     break;
 
   case RE_NODE_CONCAT:
-    FAIL_ON_ERROR(_yr_re_emit(
-        emit_context,
-        (flags & EMIT_BACKWARDS) ? re_node->children_tail
-                                 : re_node->children_head,
-        flags,
-        &instruction_ref));
-
-    if (flags & EMIT_BACKWARDS)
-      child = re_node->children_tail->prev_sibling;
-    else
-      child = re_node->children_head->next_sibling;
+    child = (flags & EMIT_BACKWARDS) ? re_node->children_tail
+                                     : re_node->children_head;
 
     while (child != NULL)
     {
-      FAIL_ON_ERROR(_yr_re_emit(emit_context, child, flags, NULL));
+      FAIL_ON_ERROR(_yr_re_emit(
+          emit_context,
+          child,
+          flags,
+          YR_ARENA_IS_NULL_REF(instruction_ref) ? &instruction_ref : NULL));
 
       child = (flags & EMIT_BACKWARDS) ? child->prev_sibling
                                        : child->next_sibling;
@@ -861,6 +894,11 @@ static int _yr_re_emit(
     //
     FAIL_ON_ERROR(_yr_re_emit(
         emit_context, re_node->children_head, flags, &instruction_ref));
+
+    // If the child node emitted no code at all (e.g. "(k{0})+"), there is
+    // nothing to loop over, so don't emit the split instruction.
+    if (YR_ARENA_IS_NULL_REF(instruction_ref))
+      break;
 
     bookmark_1 = yr_arena_get_current_offset(
         emit_context->arena, YR_RE_CODE_SECTION);
@@ -918,8 +956,8 @@ static int _yr_re_emit(
     jmp_offset = (int16_t) (bookmark_1 - instruction_ref.offset);
 
     // Update split offset.
-    split_offset_addr = (int16_t*) yr_arena_ref_to_ptr(
-        emit_context->arena, &split_offset_ref);
+    split_offset_addr =
+        yr_arena_ref_to_ptr(emit_context->arena, &split_offset_ref);
 
     memcpy(split_offset_addr, &jmp_offset, sizeof(jmp_offset));
     break;
@@ -965,8 +1003,8 @@ static int _yr_re_emit(
     jmp_offset = (int16_t) (bookmark_1 - instruction_ref.offset);
 
     // Update split offset.
-    split_offset_addr = (int16_t*) yr_arena_ref_to_ptr(
-        emit_context->arena, &split_offset_ref);
+    split_offset_addr =
+        yr_arena_ref_to_ptr(emit_context->arena, &split_offset_ref);
 
     memcpy(split_offset_addr, &jmp_offset, sizeof(jmp_offset));
 
@@ -982,8 +1020,7 @@ static int _yr_re_emit(
     jmp_offset = (int16_t) (bookmark_1 - jmp_instruction_ref.offset);
 
     // Update offset for jmp instruction.
-    jmp_offset_addr = (int16_t*) yr_arena_ref_to_ptr(
-        emit_context->arena, &jmp_offset_ref);
+    jmp_offset_addr = yr_arena_ref_to_ptr(emit_context->arena, &jmp_offset_ref);
 
     memcpy(jmp_offset_addr, &jmp_offset, sizeof(jmp_offset));
     break;
@@ -1061,6 +1098,11 @@ static int _yr_re_emit(
     {
       FAIL_ON_ERROR(_yr_re_emit(
           emit_context, re_node->children_head, flags, &instruction_ref));
+
+      // If the child node emitted no code at all (e.g. "(k{0}){2}"), there is
+      // nothing to repeat, so don't emit the repeat, split or epilog sections.
+      if (YR_ARENA_IS_NULL_REF(instruction_ref))
+        break;
     }
 
     if (emit_repeat)
@@ -1095,7 +1137,7 @@ static int _yr_re_emit(
                           : RE_OPCODE_REPEAT_START_UNGREEDY,
           &repeat_args,
           sizeof(repeat_args),
-          emit_prolog ? NULL : &instruction_ref,
+          YR_ARENA_IS_NULL_REF(instruction_ref) ? &instruction_ref : NULL,
           &repeat_start_args_ref));
 
       bookmark_2 = yr_arena_get_current_offset(
@@ -1145,7 +1187,7 @@ static int _yr_re_emit(
           emit_context,
           re_node->greedy ? RE_OPCODE_SPLIT_A : RE_OPCODE_SPLIT_B,
           0,
-          NULL,
+          YR_ARENA_IS_NULL_REF(instruction_ref) ? &instruction_ref : NULL,
           &split_offset_ref));
     }
 
@@ -1155,7 +1197,7 @@ static int _yr_re_emit(
           emit_context,
           re_node->children_head,
           emit_prolog ? flags | EMIT_DONT_SET_FORWARDS_CODE : flags,
-          emit_prolog || emit_repeat ? NULL : &instruction_ref));
+          YR_ARENA_IS_NULL_REF(instruction_ref) ? &instruction_ref : NULL));
     }
 
     if (emit_split)
@@ -1166,8 +1208,8 @@ static int _yr_re_emit(
       if (bookmark_2 - bookmark_1 > INT16_MAX)
         return ERROR_REGULAR_EXPRESSION_TOO_LARGE;
 
-      split_offset_addr = (int16_t*) yr_arena_ref_to_ptr(
-          emit_context->arena, &split_offset_ref);
+      split_offset_addr =
+          yr_arena_ref_to_ptr(emit_context->arena, &split_offset_ref);
 
       jmp_offset = (int16_t) (bookmark_2 - bookmark_1);
 
@@ -1207,6 +1249,8 @@ int yr_re_ast_emit_code(RE_AST* re_ast, YR_ARENA* arena, int backwards_code)
   // Emit code for matching the regular expressions forwards.
   emit_context.arena = arena;
   emit_context.next_split_id = 0;
+  emit_context.start_offset = yr_arena_get_current_offset(
+      arena, YR_RE_CODE_SECTION);
 
   FAIL_ON_ERROR(_yr_re_emit(
       &emit_context,
@@ -1449,7 +1493,12 @@ static void _yr_re_fiber_kill_all(
 static int _yr_re_fiber_sync(
     RE_FIBER_LIST* fiber_list,
     RE_FIBER_POOL* fiber_pool,
-    RE_FIBER* fiber_to_sync)
+    RE_FIBER* fiber_to_sync,
+    const uint8_t* input_data,
+    size_t input_forwards_size,
+    size_t input_backwards_size,
+    int bytes_matched,
+    int flags)
 {
   // A array for keeping track of which split instructions has been already
   // executed. Each split instruction within a regexp has an associated ID
@@ -1457,10 +1506,21 @@ static int _yr_re_fiber_sync(
   // required to avoid infinite loops in regexps like (a*)* or (a|)*
 
   RE_SPLIT_ID_TYPE splits_executed[RE_MAX_SPLIT_ID];
+  const uint8_t* splits_executed_ip[RE_MAX_SPLIT_ID];
   RE_SPLIT_ID_TYPE splits_executed_count = 0;
   RE_SPLIT_ID_TYPE split_id, splits_executed_idx;
 
   int split_already_executed;
+  int repeat_jumps = 0;
+  int match;
+  int kill;
+  int input_incr;
+
+  uint8_t character_size;
+  const uint8_t* input;
+
+  bool prev_is_word_char = false;
+  bool input_is_word_char = false;
 
   RE_REPEAT_ARGS* repeat_args;
   RE_REPEAT_ANY_ARGS* repeat_any_args;
@@ -1470,6 +1530,24 @@ static int _yr_re_fiber_sync(
   RE_FIBER* next;
   RE_FIBER* branch_a;
   RE_FIBER* branch_b;
+
+  if (flags & RE_FLAGS_WIDE)
+    character_size = 2;
+  else
+    character_size = 1;
+
+  input = input_data;
+  input_incr = character_size;
+
+  if (flags & RE_FLAGS_BACKWARDS)
+  {
+    input -= character_size + bytes_matched;
+    input_incr = -input_incr;
+  }
+  else
+  {
+    input += bytes_matched;
+  }
 
   fiber = fiber_to_sync;
   last = fiber_to_sync->next;
@@ -1503,6 +1581,7 @@ static int _yr_re_fiber_sync(
       }
       else
       {
+        const uint8_t* split_ip = fiber->ip;
         branch_a = fiber;
 
         FAIL_ON_ERROR(
@@ -1524,7 +1603,7 @@ static int _yr_re_fiber_sync(
 
         branch_b->ip += jmp_len;
 
-#ifdef YR_PARANOID_MODE
+#if YR_PARANOID_EXEC
         // In normal conditions this should never happen. But with compiled
         // rules that has been hand-crafted by a malicious actor this could
         // happen.
@@ -1533,6 +1612,7 @@ static int _yr_re_fiber_sync(
 #endif
 
         splits_executed[splits_executed_count] = split_id;
+        splits_executed_ip[splits_executed_count] = split_ip;
         splits_executed_count++;
       }
 
@@ -1556,6 +1636,14 @@ static int _yr_re_fiber_sync(
         branch_b->ip += repeat_args->offset;
       }
 
+#if YR_PARANOID_EXEC
+      // In normal conditions this should never happen. But with compiled
+      // rules that has been hand-crafted by a malicious actor this could
+      // happen.
+      if (branch_a->sp >= RE_MAX_STACK - 1)
+        return ERROR_INTERNAL_FATAL_ERROR;
+#endif
+
       branch_a->stack[++branch_a->sp] = 0;
       branch_a->ip += (1 + sizeof(RE_REPEAT_ARGS));
       break;
@@ -1564,12 +1652,45 @@ static int _yr_re_fiber_sync(
     case RE_OPCODE_REPEAT_END_UNGREEDY:
 
       repeat_args = (RE_REPEAT_ARGS*) (fiber->ip + 1);
+
+#if YR_PARANOID_EXEC
+      // A REPEAT_END with no matching REPEAT_START leaves sp at -1 and the
+      // access below would read and write before the stack. In normal
+      // conditions this never happens, but it can with compiled rules that
+      // have been hand-crafted by a malicious actor.
+      if (fiber->sp < 0)
+        return ERROR_INTERNAL_FATAL_ERROR;
+#endif
+
       fiber->stack[fiber->sp]++;
 
       if (fiber->stack[fiber->sp] < repeat_args->min)
       {
-        fiber->ip += repeat_args->offset;
-        break;
+        if (++repeat_jumps <= RE_MAX_FIBERS)
+        {
+          const uint8_t* next_ip = fiber->ip + repeat_args->offset;
+          RE_SPLIT_ID_TYPE write_idx = 0;
+
+          for (splits_executed_idx = 0;
+               splits_executed_idx < splits_executed_count;
+               splits_executed_idx++)
+          {
+            if (splits_executed_ip[splits_executed_idx] < next_ip ||
+                splits_executed_ip[splits_executed_idx] >= fiber->ip)
+            {
+              splits_executed[write_idx] = splits_executed[splits_executed_idx];
+              splits_executed_ip[write_idx] =
+                  splits_executed_ip[splits_executed_idx];
+              write_idx++;
+            }
+          }
+
+          splits_executed_count = write_idx;
+          fiber->ip = next_ip;
+          break;
+        }
+
+        fiber->stack[fiber->sp] = repeat_args->min;
       }
 
       branch_a = fiber;
@@ -1631,7 +1752,15 @@ static int _yr_re_fiber_sync(
         branch_b->ip += (1 + sizeof(RE_REPEAT_ANY_ARGS));
         branch_b->rc = -1;
 
-        FAIL_ON_ERROR(_yr_re_fiber_sync(fiber_list, fiber_pool, branch_b));
+        FAIL_ON_ERROR(_yr_re_fiber_sync(
+            fiber_list,
+            fiber_pool,
+            branch_b,
+            input_data,
+            input_forwards_size,
+            input_backwards_size,
+            bytes_matched,
+            flags));
 
         fiber = next;
       }
@@ -1651,6 +1780,68 @@ static int _yr_re_fiber_sync(
     case RE_OPCODE_JUMP:
       jmp_len = yr_unaligned_i16(fiber->ip + 1);
       fiber->ip += jmp_len;
+      break;
+
+    case RE_OPCODE_WORD_BOUNDARY:
+    case RE_OPCODE_NON_WORD_BOUNDARY:
+
+      if (input - input_incr + character_size <=
+              input_data + input_forwards_size &&
+          input - input_incr >= input_data - input_backwards_size)
+      {
+        prev_is_word_char = _yr_re_is_word_char(
+            input - input_incr, character_size);
+      }
+      else
+      {
+        prev_is_word_char = false;
+      }
+
+      if (input + character_size <= input_data + input_forwards_size &&
+          input >= input_data - input_backwards_size)
+      {
+        input_is_word_char = _yr_re_is_word_char(input, character_size);
+      }
+      else
+      {
+        input_is_word_char = false;
+      }
+
+      match = (prev_is_word_char && !input_is_word_char) ||
+              (!prev_is_word_char && input_is_word_char);
+
+      if (opcode == RE_OPCODE_NON_WORD_BOUNDARY)
+        match = !match;
+
+      if (match)
+        fiber->ip += 1;
+      else
+        fiber = _yr_re_fiber_kill(fiber_list, fiber_pool, fiber);
+
+      break;
+
+    case RE_OPCODE_MATCH_AT_START:
+      if (flags & RE_FLAGS_BACKWARDS)
+        kill = input_backwards_size != (size_t) bytes_matched;
+      else
+        kill = input_backwards_size > 0 || (bytes_matched != 0);
+
+      if (kill)
+        fiber = _yr_re_fiber_kill(fiber_list, fiber_pool, fiber);
+      else
+        fiber->ip += 1;
+
+      break;
+
+    case RE_OPCODE_MATCH_AT_END:
+      kill = flags & RE_FLAGS_BACKWARDS ||
+             input_forwards_size != (size_t) bytes_matched;
+
+      if (kill)
+        fiber = _yr_re_fiber_kill(fiber_list, fiber_pool, fiber);
+      else
+        fiber->ip += 1;
+
       break;
 
     default:
@@ -1726,16 +1917,12 @@ int yr_re_exec(
 
   int match;
   int input_incr;
-  int kill;
   int action;
-
-  bool prev_is_word_char = false;
-  bool input_is_word_char = false;
+  int cycle = 0;
 
 #define ACTION_NONE      0
-#define ACTION_CONTINUE  1
-#define ACTION_KILL      2
-#define ACTION_KILL_TAIL 3
+#define ACTION_KILL      1
+#define ACTION_KILL_TAIL 2
 
 #define prolog                                      \
   {                                                 \
@@ -1785,10 +1972,19 @@ int yr_re_exec(
   fibers.tail = fiber;
 
   FAIL_ON_ERROR_WITH_CLEANUP(
-      _yr_re_fiber_sync(&fibers, &context->re_fiber_pool, fiber),
+      _yr_re_fiber_sync(
+          &fibers,
+          &context->re_fiber_pool,
+          fiber,
+          input_data,
+          input_forwards_size,
+          input_backwards_size,
+          bytes_matched,
+          flags),
       _yr_re_fiber_kill_all(&fibers, &context->re_fiber_pool));
 
-  while (fibers.head != NULL)
+  while (fibers.head != NULL ||
+         (flags & RE_FLAGS_SCAN && bytes_matched < max_bytes_matched))
   {
     fiber = fibers.head;
 
@@ -1945,56 +2141,6 @@ int yr_re_exec(
         fiber->ip += 1;
         break;
 
-      case RE_OPCODE_WORD_BOUNDARY:
-      case RE_OPCODE_NON_WORD_BOUNDARY:
-        if (input - input_incr + character_size <=
-                input_data + input_forwards_size &&
-            input - input_incr >= input_data - input_backwards_size)
-        {
-          prev_is_word_char = _yr_re_is_word_char(
-              input - input_incr, character_size);
-        }
-        else
-        {
-          prev_is_word_char = false;
-        }
-
-        if (input + character_size <= input_data + input_forwards_size &&
-            input >= input_data - input_backwards_size)
-        {
-          input_is_word_char = _yr_re_is_word_char(input, character_size);
-        }
-        else
-        {
-          input_is_word_char = false;
-        }
-
-        match = (prev_is_word_char && !input_is_word_char) ||
-                (!prev_is_word_char && input_is_word_char);
-
-        if (*ip == RE_OPCODE_NON_WORD_BOUNDARY)
-          match = !match;
-
-        action = match ? ACTION_CONTINUE : ACTION_KILL;
-        fiber->ip += 1;
-        break;
-
-      case RE_OPCODE_MATCH_AT_START:
-        if (flags & RE_FLAGS_BACKWARDS)
-          kill = input_backwards_size > (size_t) bytes_matched;
-        else
-          kill = input_backwards_size > 0 || (bytes_matched != 0);
-        action = kill ? ACTION_KILL : ACTION_CONTINUE;
-        fiber->ip += 1;
-        break;
-
-      case RE_OPCODE_MATCH_AT_END:
-        kill = flags & RE_FLAGS_BACKWARDS ||
-               input_forwards_size > (size_t) bytes_matched;
-        action = kill ? ACTION_KILL : ACTION_CONTINUE;
-        fiber->ip += 1;
-        break;
-
       case RE_OPCODE_MATCH:
 
         if (matches != NULL)
@@ -2033,6 +2179,7 @@ int yr_re_exec(
 
       default:
         assert(false);
+        action = ACTION_KILL;
       }
 
       switch (action)
@@ -2046,18 +2193,31 @@ int yr_re_exec(
         fiber = NULL;
         break;
 
-      case ACTION_CONTINUE:
-        FAIL_ON_ERROR_WITH_CLEANUP(
-            _yr_re_fiber_sync(&fibers, &context->re_fiber_pool, fiber),
-            _yr_re_fiber_kill_all(&fibers, &context->re_fiber_pool));
-        break;
-
       default:
         next_fiber = fiber->next;
         FAIL_ON_ERROR_WITH_CLEANUP(
-            _yr_re_fiber_sync(&fibers, &context->re_fiber_pool, fiber),
+            _yr_re_fiber_sync(
+                &fibers,
+                &context->re_fiber_pool,
+                fiber,
+                input_data,
+                input_forwards_size,
+                input_backwards_size,
+                bytes_matched + character_size,
+                flags),
             _yr_re_fiber_kill_all(&fibers, &context->re_fiber_pool));
         fiber = next_fiber;
+      }
+
+      if (context->timeout > 0ULL && ++cycle == 100)
+      {
+        if (yr_stopwatch_elapsed_ns(&context->stopwatch) > context->timeout)
+        {
+          _yr_re_fiber_kill_all(&fibers, &context->re_fiber_pool);
+          return ERROR_SCAN_TIMEOUT;
+        }
+
+        cycle = 0;
       }
     }
 
@@ -2074,7 +2234,15 @@ int yr_re_exec(
       _yr_re_fiber_append(&fibers, fiber);
 
       FAIL_ON_ERROR_WITH_CLEANUP(
-          _yr_re_fiber_sync(&fibers, &context->re_fiber_pool, fiber),
+          _yr_re_fiber_sync(
+              &fibers,
+              &context->re_fiber_pool,
+              fiber,
+              input_data,
+              input_forwards_size,
+              input_backwards_size,
+              bytes_matched,
+              flags),
           _yr_re_fiber_kill_all(&fibers, &context->re_fiber_pool));
     }
   }

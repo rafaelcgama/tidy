@@ -19,6 +19,13 @@ final class SystemJunkScannerTests: XCTestCase {
         try Data(repeating: 1, count: bytes).write(to: url)
     }
 
+    func testMusicCacheIsExcludedFromOrdinaryCleanup() async throws {
+        try write("Library/Caches/com.apple.Music/library-data")
+        let scanner = SystemJunkScanner(locations: SystemJunkScanner.defaultLocations(home: home))
+        let items = try await scanner.scan { _ in }
+        XCTAssertFalse(items.contains { $0.url.lastPathComponent == "com.apple.Music" })
+    }
+
     func testFindsCachesAndLogsAndPreselectsThem() async throws {
         try write("Library/Caches/com.example.app/blob")
         try FileManager.default.backdate(home.appendingPathComponent("Library/Caches/com.example.app"), days: 45)
@@ -128,4 +135,33 @@ final class SystemJunkScannerTests: XCTestCase {
         }
         // A scan that finished before cancel was observed is also acceptable.
     }
+    func testSystemJunkIsNeverPreselectedAndRecentlyChangedEntriesHaveWarnings() async throws {
+        let locations = SystemJunkScanner.systemLocations.map { location in
+            SystemJunkScanner.Location(category: location.category,
+                url: home.appendingPathComponent(location.category),
+                selectedByDefault: location.selectedByDefault, keepsItemsInUse: location.keepsItemsInUse)
+        }
+        for location in locations {
+            for name in ["old", "fresh"] {
+                let folder = location.url.appendingPathComponent(name)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data([1, 2, 3]).write(to: folder.appendingPathComponent("data"))
+                if name == "old" { try FileManager.default.backdate(folder, days: 45) }
+            }
+        }
+        let items = try await SystemJunkScanner(locations: locations).scan { _ in }
+        XCTAssertEqual(items.count, 8)
+        // Removing system junk needs an administrator password, so Smart Care never ticks it for you.
+        XCTAssertEqual(items.filter(\.isSelected).count, 0)
+        for item in items {
+            XCTAssertFalse(item.isSelected)
+            if item.url.lastPathComponent == "fresh" {
+                XCTAssertEqual(item.caution, "Recently changed; it may still be in use.")
+                var manuallySelected = item
+                manuallySelected.isSelected = true
+                XCTAssertNotNil(manuallySelected.caution, "Selecting an item must not erase its warning")
+            }
+        }
+    }
+
 }

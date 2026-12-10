@@ -40,7 +40,7 @@ struct UpdaterView: View {
                     DisclosureGroup(isExpanded: $appsExpanded) {
                         VStack(alignment: .leading, spacing: 10) {
                             if model.updates.isEmpty {
-                                Text("All apps that use Sparkle are up to date.")
+                                Text("No newer versions were found in the secure update feeds Tidy could check.")
                                     .foregroundStyle(.secondary)
                             }
                             ForEach(model.updates) { update in
@@ -103,7 +103,7 @@ struct UpdaterView: View {
         guard model.hasChecked else { return "Updates" }
         if model.homebrewError != nil { return "Homebrew update check failed" }
         let count = model.updates.count + model.packages.count
-        return count == 0 ? "Everything is up to date" : count == 1 ? "1 update available" : "\(count) updates available"
+        return count == 0 ? "No updates found" : count == 1 ? "1 update available" : "\(count) updates available"
     }
 
     private var errorShown: Binding<Bool> {

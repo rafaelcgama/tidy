@@ -4,7 +4,7 @@ import ServiceManagement
 import TidyCore
 
 /// Tidy's privileged helper, from the app's side: installing it with SMAppService and calling it over XPC.
-/// Without it (running from Xcode, or a Tidy.app not signed with a Developer ID), the same work runs
+/// Without it, the same work runs
 /// after macOS asks for an administrator's password, once for each action.
 @MainActor
 final class AdminHelper: ObservableObject {

@@ -154,7 +154,7 @@ final class UpdaterTests: XCTestCase {
     {"tag_name": "build-202610291200", "name": "Tidy 1.1.0", "body": "Simpler Performance tab\\n\\n",
      "html_url": "https://github.com/rafaelcgama/tidy/releases/tag/build-202610291200",
      "assets": [{"name": "notes.txt", "browser_download_url": "https://example.invalid/notes.txt"},
-                {"name": "Tidy.dmg", "browser_download_url": "https://example.invalid/Tidy.dmg"}]}
+                {"name": "Tidy.dmg", "browser_download_url": "https://github.com/rafaelcgama/tidy/releases/download/build-202610291200/Tidy.dmg", "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "size": 1024}]}
     """.utf8)
 
     func testReadsTidysLatestRelease() throws {
@@ -162,7 +162,7 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(latest.version, "1.1.0")
         XCTAssertEqual(latest.build, 202610291200)
         XCTAssertEqual(latest.notes, "Simpler Performance tab")
-        XCTAssertEqual(latest.downloadURL.absoluteString, "https://example.invalid/Tidy.dmg")
+        XCTAssertEqual(latest.downloadURL.absoluteString, "https://github.com/rafaelcgama/tidy/releases/download/build-202610291200/Tidy.dmg")
         XCTAssertTrue(latest.isNewer(thanBuild: 202610290500))
         XCTAssertFalse(latest.isNewer(thanBuild: 202610291200))
         XCTAssertFalse(latest.isNewer(thanBuild: 202610300900), "a build made later on this Mac is already newer")
@@ -209,4 +209,45 @@ final class UpdaterTests: XCTestCase {
         XCTAssertTrue(Homebrew.outdatedArguments.contains("--greedy"))
         XCTAssertEqual(Homebrew.upgradeArguments("gcloud-cli"), ["upgrade", "--cask", "--greedy", "gcloud-cli"])
     }
+
+    func testInsecureAppcastsAreNeverFetched() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = try makeApp(in: folder, name: "Insecure", build: "1", short: "1", feed: "http://example.invalid/feed")
+        let checker = SparkleUpdateChecker { _ in
+            XCTFail("HTTP feeds must not be contacted")
+            return Data()
+        }
+        let updates = await checker.check([app], osVersion: "14.6")
+        XCTAssertTrue(updates.isEmpty)
+    }
+
+    func testAppcastChecksHaveBoundedConcurrency() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let apps = try (0..<10).map {
+            try makeApp(in: folder, name: "App\($0)", build: "1", short: "1", feed: "https://example.invalid/\($0).xml")
+        }
+        let counter = AppcastConcurrencyCounter()
+        let data = appcast
+        let checker = SparkleUpdateChecker { _ in
+            await counter.enter()
+            try await Task.sleep(nanoseconds: 10_000_000)
+            await counter.leave()
+            return data
+        }
+        let updates = await checker.check(apps, osVersion: "14.6")
+        XCTAssertEqual(updates.count, 10)
+        let peak = await counter.peak
+        XCTAssertLessThanOrEqual(peak, 4)
+    }
+
+}
+
+
+private actor AppcastConcurrencyCounter {
+    private var active = 0
+    private(set) var peak = 0
+    func enter() { active += 1; peak = max(peak, active) }
+    func leave() { active -= 1 }
 }

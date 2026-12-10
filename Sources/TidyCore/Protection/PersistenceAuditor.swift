@@ -35,7 +35,9 @@ public struct PersistenceAuditor: Sendable {
             var severity = Finding.Severity.notice
 
             if let program = item.program {
-                if !program.hasPrefix("/") {
+                if AutomaticScanScope.isPrivate(program) {
+                    reasons.append("Starts a program in a personal folder or on another volume. Its signature was not checked.")
+                } else if !program.hasPrefix("/") {
                     // Relative programs are resolved by launchd; nothing to check on disk.
                 } else if !fileExists(program) {
                     // It starts nothing, so it's no threat: System Junk lists it with what removed apps left behind.

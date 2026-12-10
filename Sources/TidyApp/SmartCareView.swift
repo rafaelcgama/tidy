@@ -8,6 +8,7 @@ struct SmartCareView: View {
     @ObservedObject var reminders: ReminderModel
     @Binding var selection: Module?
     @ObservedObject var tidy = TidyUpdateModel.shared
+    @ObservedObject private var mailJunk = MailJunkModel.shared
     @Environment(\.openWindow) private var openWindow
     @State private var reviewing: Review?
     @State private var confirmingEmptyTrash = false
@@ -17,6 +18,7 @@ struct SmartCareView: View {
     private struct Review {
         let items: [ScanItem]
         let report: SmartCareReport
+        let temporaryPlans: [PackageMaintenancePlan]
     }
 
     var body: some View {
@@ -25,11 +27,13 @@ struct SmartCareView: View {
             .sheet(isPresented: reviewShown) {
                 if let review = reviewing {
                     ReviewSheet(title: "Clean this junk?",
-                                actionTitle: "Move to Quarantine",
+                                actionTitle: review.temporaryPlans.isEmpty ? "Move to Quarantine" : "Clean",
                                 items: review.items,
-                                retentionDays: model.store.retentionDays) {
+                                retentionDays: model.store.retentionDays,
+                                compactReview: true,
+                                includesPermanentCleanup: !review.temporaryPlans.isEmpty) {
                         reviewing = nil
-                        model.clean(review.items, from: review.report)
+                        model.clean(review.items, temporaryPlans: review.temporaryPlans, from: review.report)
                     } onCancel: {
                         reviewing = nil
                     }
@@ -131,24 +135,39 @@ struct SmartCareView: View {
         case .choosing(let report):
             listView(report)
         case .cleaning:
-            ProgressView("Moving junk to quarantine…")
+            ProgressView("Cleaning…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .done(let result):
             VStack(spacing: 14) {
-                Image(systemName: "checkmark.circle")
+                let outcome = model.temporaryCleanupResult
+                Image(systemName: outcome.failures.isEmpty ? "checkmark.circle" : "exclamationmark.circle")
                     .font(.system(size: 56))
-                    .foregroundColor(.green)
-                Text("Moved \(ByteFormat.string(result.freedBytes)) of junk to quarantine")
+                    .foregroundColor(outcome.failures.isEmpty ? .green : .orange)
+                Text(outcome.failures.isEmpty ? "Cleanup finished" : "Some unused data was left alone")
                     .font(.title2.bold())
-                Text("The disk space is freed when quarantine is emptied after \(model.store.retentionDays) days.")
-                    .foregroundStyle(.secondary)
+                if !result.removed.isEmpty {
+                    Text("Moved \(ByteFormat.string(result.freedBytes)) of junk to Quarantine. Space is freed when Quarantine is emptied after \(model.store.retentionDays) days.")
+                        .foregroundStyle(.secondary)
+                }
+                if outcome.completedCount > 0 {
+                    Text("Cleanup of unused temporary data and dependencies finished separately. That part cannot be undone.")
+                        .foregroundStyle(.secondary)
+                }
+                if !outcome.failures.isEmpty {
+                    Text("Scan again to retry anything that could not be cleared.")
+                        .foregroundStyle(.secondary)
+                    DisclosureGroup("Details") {
+                        ScrollView { Text(outcome.failures.joined(separator: "\n\n")).textSelection(.enabled) }
+                            .frame(maxHeight: 140)
+                    }
+                }
                 if !result.skipped.isEmpty {
                     Text("\(result.skipped.count) items were skipped because they were in use, protected or already gone.")
                         .foregroundStyle(.secondary)
                 }
                 HStack {
                     if let batch = result.batch {
-                        Button("Undo") { model.undo(batch) }
+                        Button(outcome.completedCount > 0 ? "Undo Quarantine Cleanup" : "Undo") { model.undo(batch) }
                     }
                     Button("Done") { model.reset() }
                         .keyboardShortcut(.defaultAction)
@@ -159,49 +178,37 @@ struct SmartCareView: View {
         }
     }
 
-    /// Where macOS lists the apps Tidy may control, Mail and Finder among them.
-    private static let automationSettings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!
-
     @ViewBuilder
     private var mailJunkText: some View {
-        switch model.mailJunk {
+        switch mailJunk.status {
         case .ready:
             Text("Marks the unread messages in Mail's Junk and Trash as read, in all your accounts.")
-                .foregroundStyle(.secondary)
         case .marking:
-            Text("Mail is marking your junk and trash as read…")
-                .foregroundStyle(.secondary)
-        case .finished(.marked(0)):
-            Text("Mail's Junk and Trash have no unread messages.")
-        case .finished(.marked(1)):
-            Text("Marked 1 message in Junk and Trash as read.")
-        case .finished(.marked(let count)):
-            Text("Marked \(count) messages in Junk and Trash as read.")
-        case .finished(.notAllowed):
-            Text("macOS doesn't let Tidy control Mail. Turn on Mail under Tidy in Privacy & Security › Automation.")
-        case .finished(.failed(let reason)):
-            Text("Mail didn't mark the junk and trash as read. \(reason)")
+            Text("Asking Mail to mark Junk and Trash as read…")
+        case .finished:
+            Text(mailJunk.feedback ?? "Mail finished.")
+                .foregroundStyle(mailJunk.hasWarning ? Color.orange : Color.primary)
         }
     }
 
     /// "3 more leftovers of removed apps (12 MB) aren't selected…"
     private func unsureText(_ items: [ScanItem], more: Bool) -> String {
         let what = items.count == 1 ? "leftover of removed apps isn't" : "leftovers of removed apps aren't"
-        return "\(items.count) \(more ? "more " : "")\(what) selected (\(ByteFormat.string(items.totalSize))), because Tidy can't be sure. Review & Clean… lists them to tick."
+        return "\(items.count) \(more ? "more " : "")\(what) selected (\(ByteFormat.string(items.totalSize))), because Tidy can't be sure. Click Cleanup to review them."
     }
 
     private func reportView(_ report: SmartCareReport) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Card(title: "Cleanup", symbol: "trash.circle.fill", tint: .blue) {
+                Card(title: "Cleanup", symbol: "trash.circle.fill", tint: .blue, action: { model.choose(report) }) {
                     let selected = model.selectedCleanup
                     // What removed apps left that Tidy can't be sure about isn't selected, so it's named here.
                     let unsure = model.cleanup.filter { !$0.isSelected && $0.category == LeftoverFinder.orphanCategory }
-                    if model.cleanup.isEmpty {
+                    if !model.hasCleanup {
                         Text("No junk to clean.")
                             .foregroundStyle(.secondary)
-                    } else if selected.isEmpty && unsure.isEmpty {
-                        Text("Nothing is selected for you. Review & Clean… lists what was found, such as caches in use, to tick yourself.")
+                    } else if !model.hasSelectedCleanup && unsure.isEmpty {
+                        Text("Nothing is selected for you. Click Cleanup to review files that may still be in use.")
                             .foregroundStyle(.secondary)
                     }
                     if !selected.isEmpty {
@@ -211,9 +218,20 @@ struct SmartCareView: View {
                         Text(unsureText(unsure, more: !selected.isEmpty))
                             .foregroundStyle(.secondary)
                     }
-                    if !model.cleanup.isEmpty {
-                        Button("Review & Clean…") { model.choose(report) }
-                            .keyboardShortcut(.defaultAction)
+                    if !model.selectedTemporaryCleanup.isEmpty {
+                        Text("Unused temporary data and dependencies can also be cleared. Its size is not available in advance.")
+                            .foregroundStyle(.secondary)
+                    }
+                    if !model.cacheWarnings.isEmpty {
+                        Text("Some temporary files could not be checked and were left alone.")
+                            .foregroundStyle(.secondary)
+                    }
+                    if model.hasCleanup {
+                        Button("Clean…") {
+                            reviewing = Review(items: model.selectedCleanup, report: report, temporaryPlans: model.selectedTemporaryCleanup)
+                        }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!model.hasSelectedCleanup)
                     }
                 }
 
@@ -231,14 +249,11 @@ struct SmartCareView: View {
                 Card(title: "Junk and Trash Mail", symbol: "xmark.bin.fill", tint: .brown) {
                     mailJunkText
                     HStack {
-                        Button("Mark Junk and Trash as Read") { model.markMailJunkRead() }
-                            .disabled(model.mailJunk == .marking)
-                        if model.mailJunk == .marking {
+                        Button("Mark Junk and Trash as Read") { mailJunk.markRead() }
+                            .disabled(mailJunk.status == .marking)
+                        if mailJunk.status == .marking {
                             ProgressView()
                                 .controlSize(.small)
-                        }
-                        if model.mailJunk == .finished(.notAllowed) {
-                            Button("Open Privacy & Security") { NSWorkspace.shared.open(Self.automationSettings) }
                         }
                     }
                 }
@@ -272,7 +287,7 @@ struct SmartCareView: View {
                     Label("Report", systemImage: "chevron.left")
                 }
                 Spacer()
-                Text("\(model.cleanup.count) items, \(ByteFormat.string(model.cleanup.totalSize)) in all")
+                Text(model.temporaryCleanup.isEmpty ? "\(model.cleanup.count) items, \(ByteFormat.string(model.cleanup.totalSize)) in all" : "\(ByteFormat.string(model.cleanup.totalSize)) + temporary data")
                     .foregroundStyle(.secondary)
             }
             .padding(12)
@@ -283,25 +298,34 @@ struct SmartCareView: View {
                                  toggleItem: { model.toggle($0) },
                                  setCategory: { model.setCategory($0, selected: $1) })
                 }
+                if !model.temporaryCleanup.isEmpty {
+                    Toggle(isOn: $model.includeTemporaryCleanup) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Unused files and dependencies")
+                            Text("Cleared permanently; size is not available in advance.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .toggleStyle(.checkbox)
+                }
             }
             Divider()
             SelectionBar(allSelected: model.allCleanupSelected,
-                         summary: model.selectedCleanup.selectionSummary(verb: "clean"),
+                         summary: model.selectionSummary,
                          selectAll: { model.selectAll($0) }) {
-                Button("Clean Selected…") { reviewing = Review(items: model.selectedCleanup, report: report) }
+                Button("Clean…") { reviewing = Review(items: model.selectedCleanup, report: report, temporaryPlans: model.selectedTemporaryCleanup) }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(model.selectedCleanup.isEmpty)
-                Button("Clean All…") { reviewing = Review(items: model.cleanup, report: report) }
+                    .disabled(!model.hasSelectedCleanup)
             }
             .padding(.horizontal, 12)
             .padding(.top, 10)
-            Text("Caches used in the last 30 days, leftovers of removed apps Tidy can't be sure about and system junk aren't selected for you. What you clean waits in Quarantine for \(model.store.retentionDays) days, so you can put it back. Right-click an item to reveal it in Finder.")
+            Text("Tidy selects disposable data it can identify confidently. System caches and logs are never selected for you, because removing them needs your administrator password. Warnings explain what may still be useful. Items listed with a path wait in Quarantine for \(model.store.retentionDays) days, so you can put them back. Right-click an item to reveal it in Finder.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
             if model.cleanup.contains(where: { $0.category == "User caches" }) {
-                Text("User caches are temporary files in ~/Library/Caches. Apps can rebuild them, so cleaning is optional. “0 B of 3.5 GB” means 3.5 GB was found and none is selected; recently used caches start unchecked.")
+                Text("User caches are temporary data apps can rebuild. Recently changed caches stay unchecked because they may still be useful; expand a group to see the warning.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -315,6 +339,7 @@ private struct Card<Content: View>: View {
     let title: String
     let symbol: String
     let tint: Color
+    var action: (() -> Void)? = nil
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -323,15 +348,28 @@ private struct Card<Content: View>: View {
                 .font(.system(size: 28))
                 .foregroundColor(tint)
                 .frame(width: 36)
+                .allowsHitTesting(action == nil)
             VStack(alignment: .leading, spacing: 6) {
                 Text(title)
                     .font(.headline)
+                    .allowsHitTesting(action == nil)
                 content
             }
             Spacer(minLength: 0)
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.08)))
+        .background {
+            if let action {
+                Button(action: action) {
+                    RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.08))
+                        .contentShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Review \(title)")
+            } else {
+                RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.08))
+            }
+        }
     }
 }
 

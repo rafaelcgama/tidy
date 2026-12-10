@@ -36,12 +36,12 @@ final class ExternalDriveEjectModel: ObservableObject {
                     try ExternalDriveEjector().ejectAll()
                 }.value
                 if revision != connectionRevision && completed.safeToUnplug {
-                    errorMessage = "Connected drives changed during ejection. Eject again before unplugging."
+                    errorMessage = "Connected volumes changed. Try Eject All again before unplugging."
                 } else {
                     result = completed
                 }
             } catch {
-                errorMessage = "Couldn’t eject external drives. \(error.localizedDescription)"
+                errorMessage = "Couldn’t verify connected devices. \(error.localizedDescription)"
             }
         }
     }
@@ -54,32 +54,7 @@ final class ExternalDriveEjectModel: ObservableObject {
     }
 
     var feedback: String? {
-        if let errorMessage { return errorMessage }
-        guard let result else { return nil }
-        if result.safeToUnplug { return "All external drives ejected. Safe to unplug." }
-        if result.ejected.isEmpty && result.failed.isEmpty && result.remaining.isEmpty && result.verificationError == nil {
-            return "No external drives to eject."
-        }
-        var messages: [String] = []
-        if !result.ejected.isEmpty {
-            messages.append("Ejected: \(result.ejected.map(\.name).joined(separator: ", ")).")
-        }
-        for failure in result.failed {
-            messages.append("Keep \(failure.drive.name) connected: \(failure.reason)")
-        }
-        if !result.failed.isEmpty {
-            messages.append("Close files and apps using these drives, then try again.")
-        }
-        let otherDrives = result.remaining.filter { remaining in
-            !result.failed.contains { $0.drive.identifier == remaining.identifier }
-        }
-        if !otherDrives.isEmpty {
-            messages.append("Not yet ejected: \(otherDrives.map(\.name).joined(separator: ", ")). Eject again before unplugging.")
-        }
-        if let error = result.verificationError {
-            messages.append("Couldn’t verify all drives were ejected. Keep them connected and try again. \(error)")
-        }
-        return messages.joined(separator: "\n")
+        errorMessage ?? result?.feedback
     }
 
     var hasWarning: Bool {

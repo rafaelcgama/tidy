@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS)
+import CoreServices
+#endif
 
 public struct InstalledApp: Identifiable, Hashable, Sendable {
     public let url: URL
@@ -10,6 +13,20 @@ public struct InstalledApp: Identifiable, Hashable, Sendable {
     /// Sparkle's update feed, for apps that update themselves with Sparkle.
     public let sparkleFeedURL: URL?
     public let isFromAppStore: Bool
+
+    /// Spotlight can identify an app without opening its bundle in a private folder.
+    var indexedOnly = false
+
+    fileprivate init(indexedPath: String, bundleID: String) {
+        self.url = URL(fileURLWithPath: indexedPath, isDirectory: true)
+        self.bundleID = bundleID
+        self.name = url.deletingPathExtension().lastPathComponent
+        version = nil
+        buildVersion = nil
+        sparkleFeedURL = nil
+        isFromAppStore = false
+        indexedOnly = true
+    }
 
     public var id: String { url.path }
 
@@ -88,12 +105,18 @@ public enum AppInventory {
     /// The apps Spotlight has found outside /System; none when Spotlight is off or can't answer.
     static func spotlightApps() -> [InstalledApp] {
         #if os(macOS)
-        guard let result = try? Subprocess.run(URL(fileURLWithPath: "/usr/bin/mdfind"),
-                                               ["kMDItemContentType == 'com.apple.application-bundle'"]),
-              result.status == 0 else { return [] }
-        return result.output.split(separator: "\n").map(String.init)
-            .filter { !$0.hasPrefix("/System/") && !$0.contains("/.Trash/") }
-            .compactMap { InstalledApp(bundleURL: URL(fileURLWithPath: $0)) }
+        let attributes = [kMDItemPath, kMDItemCFBundleIdentifier] as CFArray
+        guard let query = MDQueryCreate(nil, "kMDItemContentType == 'com.apple.application-bundle'" as CFString, attributes, nil),
+              MDQueryExecute(query, CFOptionFlags(kMDQuerySynchronous.rawValue)) else { return [] }
+        return (0..<MDQueryGetResultCount(query)).compactMap { index in
+            func attribute(_ key: CFString) -> String? {
+                guard let pointer = MDQueryGetAttributeValueOfResultAtIndex(query, key, index) else { return nil }
+                return Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue() as? String
+            }
+            guard let path = attribute(kMDItemPath), let id = attribute(kMDItemCFBundleIdentifier),
+                  !id.isEmpty, !path.hasPrefix("/System/"), !path.contains("/.Trash/") else { return nil }
+            return InstalledApp(indexedPath: path, bundleID: id)
+        }
         #else
         return []
         #endif

@@ -125,14 +125,15 @@ define_function(telfhash)
     if (is_excluded)
       continue;
 
-    clean_names[symbol_count] = yr_malloc(strlen(name) + 1);
+    clean_names[symbol_count] = yr_malloc(namelen + 1);
 
     if (!clean_names[symbol_count])
       goto cleanup;
 
     /* Convert it to lowercase */
-    int j;
-    for (j = 0; name[j]; j++) clean_names[symbol_count][j] = tolower(name[j]);
+    size_t j;
+    for (j = 0; j < namelen; j++)
+      clean_names[symbol_count][j] = tolower((unsigned char) name[j]);
 
     clean_names[symbol_count][j] = '\0';
 
@@ -203,8 +204,8 @@ define_function(import_md5)
   SIMPLE_STR* sstr = NULL;
 
   int symbol_count = 0;
-  char** clean_names = yr_malloc(list->count * sizeof(*clean_names));
-  if (!clean_names)
+  char** clean_names = yr_calloc(list->count, sizeof(*clean_names));
+  if (clean_names == NULL && list->count > 0)
     return_string(YR_UNDEFINED);
 
   for (ELF_SYMBOL* i = list->symbols; i != NULL; i = i->next)
@@ -217,17 +218,20 @@ define_function(import_md5)
     if (i->shndx != ELF_SHN_UNDEF)
       continue;
 
+    size_t namelen = strlen(name);
+
     // skip empty names
-    if (strlen(i->name) == 0)
+    if (namelen == 0)
       continue;
 
-    clean_names[symbol_count] = yr_malloc(strlen(name) + 1);
+    clean_names[symbol_count] = yr_malloc(namelen + 1);
     if (!clean_names[symbol_count])
       goto cleanup;
 
     /* Convert it to lowercase */
-    int j;
-    for (j = 0; name[j]; j++) clean_names[symbol_count][j] = tolower(name[j]);
+    size_t j;
+    for (j = 0; j < namelen; j++)
+      clean_names[symbol_count][j] = tolower((unsigned char) name[j]);
 
     clean_names[symbol_count][j] = '\0';
 
@@ -254,7 +258,9 @@ define_function(import_md5)
   unsigned char hash[YR_MD5_LEN];
 
   yr_md5_ctx ctx;
-  yr_md5_init(&ctx);
+  if (!yr_md5_init(&ctx))
+    goto cleanup;
+
   yr_md5_update(&ctx, sstr->str, sstr->len);
   yr_md5_final(hash, &ctx);
 
@@ -336,10 +342,13 @@ static const char* str_table_entry(
   if (index < 0)
     return NULL;
 
-  str_entry = str_table_base + index;
-
-  if (str_entry >= str_table_limit)
+  // Bound the index against the table size before forming the pointer. On
+  // 32-bit builds str_table_base + index can wrap past str_table_limit for a
+  // large index and pass the check below, letting strnlen read out of bounds.
+  if ((size_t) index >= (size_t) (str_table_limit - str_table_base))
     return NULL;
+
+  str_entry = str_table_base + index;
 
   len = strnlen(str_entry, str_table_limit - str_entry);
 
@@ -557,7 +566,8 @@ static const char* str_table_entry(
         }                                                                                 \
                                                                                           \
         if (yr_##bo##32toh(section->type) == ELF_SHT_SYMTAB &&                            \
-            yr_##bo##32toh(section->link) < elf->sh_entry_count)                          \
+            yr_##bo##32toh(section->link) <                                               \
+                yr_##bo##16toh(elf->sh_entry_count))                                      \
         {                                                                                 \
           elf##bits##_section_header_t* string_section = section_table +                  \
                                                          yr_##bo##32toh(                  \
@@ -575,7 +585,8 @@ static const char* str_table_entry(
         }                                                                                 \
                                                                                           \
         if (yr_##bo##32toh(section->type) == ELF_SHT_DYNSYM &&                            \
-            yr_##bo##32toh(section->link) < elf->sh_entry_count)                          \
+            yr_##bo##32toh(section->link) <                                               \
+                yr_##bo##16toh(elf->sh_entry_count))                                      \
         {                                                                                 \
           elf##bits##_section_header_t* dynstr_section = section_table +                  \
                                                          yr_##bo##32toh(                  \
@@ -844,11 +855,21 @@ begin_declarations
   declare_integer("EM_860");
   declare_integer("EM_MIPS");
   declare_integer("EM_MIPS_RS3_LE");
+  declare_integer("EM_PARISC");
+  declare_integer("EM_SPARC32PLUS");
   declare_integer("EM_PPC");
   declare_integer("EM_PPC64");
+  declare_integer("EM_S390");
+  declare_integer("EM_MCORE");
+  declare_integer("EM_RCE");
   declare_integer("EM_ARM");
+  declare_integer("EM_SH");
+  declare_integer("EM_SPARCV9");
   declare_integer("EM_X86_64");
+  declare_integer("EM_ARC_COMPACT");
   declare_integer("EM_AARCH64");
+  declare_integer("EM_BPF");
+  declare_integer("EM_LOONGARCH");
 
   declare_integer("SHT_NULL");
   declare_integer("SHT_PROGBITS");
@@ -1031,11 +1052,23 @@ int module_load(
   yr_set_integer(ELF_EM_860, module_object, "EM_860");
   yr_set_integer(ELF_EM_MIPS, module_object, "EM_MIPS");
   yr_set_integer(ELF_EM_MIPS_RS3_LE, module_object, "EM_MIPS_RS3_LE");
+  yr_set_integer(ELF_EM_PARISC, module_object, "EM_PARISC");
+  yr_set_integer(ELF_EM_SPARC32PLUS, module_object, "EM_SPARC32PLUS");
   yr_set_integer(ELF_EM_PPC, module_object, "EM_PPC");
   yr_set_integer(ELF_EM_PPC64, module_object, "EM_PPC64");
+  yr_set_integer(ELF_EM_S390, module_object, "EM_S390");
+  yr_set_integer(ELF_EM_MCORE, module_object, "EM_MCORE");
+  // EM_RCE is the name 0x27 was originally registered under and is still what
+  // some toolchains emit. Same value, exposed so either name works in a rule.
+  yr_set_integer(ELF_EM_MCORE, module_object, "EM_RCE");
   yr_set_integer(ELF_EM_ARM, module_object, "EM_ARM");
+  yr_set_integer(ELF_EM_SH, module_object, "EM_SH");
+  yr_set_integer(ELF_EM_SPARCV9, module_object, "EM_SPARCV9");
   yr_set_integer(ELF_EM_X86_64, module_object, "EM_X86_64");
+  yr_set_integer(ELF_EM_ARC_COMPACT, module_object, "EM_ARC_COMPACT");
   yr_set_integer(ELF_EM_AARCH64, module_object, "EM_AARCH64");
+  yr_set_integer(ELF_EM_BPF, module_object, "EM_BPF");
+  yr_set_integer(ELF_EM_LOONGARCH, module_object, "EM_LOONGARCH");
 
   yr_set_integer(ELF_SHT_NULL, module_object, "SHT_NULL");
   yr_set_integer(ELF_SHT_PROGBITS, module_object, "SHT_PROGBITS");

@@ -30,7 +30,7 @@ final class TidyUpdateModel: ObservableObject {
         return latest
     }
 
-    /// Run from Xcode or `swift run`, Tidy isn't an app in a folder it could replace.
+    /// Installing an update requires an app bundle with a known build number.
     var canInstall: Bool {
         Bundle.main.bundleURL.pathExtension == "app" && installedBuild != nil
     }
@@ -59,13 +59,22 @@ final class TidyUpdateModel: ObservableObject {
             do {
                 var request = URLRequest(url: release.downloadURL)
                 request.timeoutInterval = 120
-                let (download, _) = try await URLSession.shared.download(for: request)
+                guard let expectedSize = release.assetSize else {
+                    throw TidyRelease.VerificationFailure("This release has no verified installer size.")
+                }
+                let (download, response) = try await UpdateNetwork.session.download(
+                    for: request, delegate: UpdateDownloadLimit(maximumBytes: expectedSize))
+                defer { try? FileManager.default.removeItem(at: download) }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                let responseURL = response.url
                 phase = .installing
                 let current = Bundle.main.bundleURL
                 let staged = try await Task.detached {
-                    try TidyInstaller.stage(diskImage: download, expectedBuild: release.build, replacing: current)
+                    try release.verifyDownload(at: download, statusCode: status, responseURL: responseURL)
+                    return try TidyInstaller.stage(diskImage: download, expectedBuild: release.build, replacing: current)
                 }.value
-                try TidyInstaller.replaceAfterQuit(current: current, with: staged)
+                do { try TidyInstaller.replaceAfterQuit(current: current, with: staged) }
+                catch { try? FileManager.default.removeItem(at: staged); throw error }
                 NSApp.terminate(nil)
             } catch {
                 errorMessage = "Couldn't update Tidy: \(error.localizedDescription)"
@@ -79,47 +88,75 @@ final class TidyUpdateModel: ObservableObject {
     }
 }
 
-/// The steps that swap the app for the downloaded one.
+/// Stop oversized downloads while streaming, before they can exhaust local disk space.
+private final class UpdateDownloadLimit: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    let maximumBytes: Int64
+    init(maximumBytes: Int64) {
+        self.maximumBytes = min(maximumBytes, TidyRelease.maximumDownloadBytes)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        if totalBytesWritten > maximumBytes || totalBytesExpectedToWrite > maximumBytes { downloadTask.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
+}
+
+/// Stages a verified app and uses a recoverable rename when replacing the running copy.
 enum TidyInstaller {
     struct Failure: Error, LocalizedError {
         let errorDescription: String?
         init(_ message: String) { errorDescription = message }
     }
 
-    /// Opens the disk image, checks that the Tidy.app inside is the expected, intact build, and copies
-    /// it next to the running app (same disk, so the swap is a rename). Returns the copy.
     static func stage(diskImage: URL, expectedBuild: Int, replacing current: URL) throws -> URL {
+        let fm = FileManager.default
         let folder = current.deletingLastPathComponent()
-        guard FileManager.default.isWritableFile(atPath: folder.path) else {
-            throw Failure("Tidy can't write to \(folder.path). Download Tidy.dmg from the release page and install it by hand.")
+        guard current.standardizedFileURL.path == current.resolvingSymlinksInPath().path,
+              fm.isWritableFile(atPath: folder.path) else {
+            throw Failure("Tidy can't safely replace this copy. Download Tidy.dmg from the release page and install it by hand.")
         }
-        let mountPoint = FileManager.default.temporaryDirectory.appendingPathComponent("tidy-update-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
-        try run("/usr/bin/hdiutil", ["attach", diskImage.path, "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mountPoint.path])
+        let mountPoint = try SecureFileOps.privateTemporaryDirectory(prefix: "tidy-update-")
         defer {
             _ = try? run("/usr/bin/hdiutil", ["detach", mountPoint.path, "-force"])
-            try? FileManager.default.removeItem(at: mountPoint)
-            try? FileManager.default.removeItem(at: diskImage)
+            try? fm.removeItem(at: mountPoint)
         }
+        try run("/usr/bin/hdiutil", ["attach", diskImage.path, "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mountPoint.path])
         let app = mountPoint.appendingPathComponent("Tidy.app")
-        guard let bundle = Bundle(url: app),
+        guard (try app.resourceValues(forKeys: [.isSymbolicLinkKey])).isSymbolicLink != true,
+              let bundle = Bundle(url: app),
               bundle.bundleIdentifier == Bundle.main.bundleIdentifier,
               (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap(Int.init) == expectedBuild
-        else { throw Failure("The download isn't the Tidy build it should be, so nothing was changed.") }
-        // A damaged or altered app fails its code signature check.
-        try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
-        let staged = folder.appendingPathComponent(".Tidy-update.app")
-        try? FileManager.default.removeItem(at: staged)
-        try run("/usr/bin/ditto", [app.path, staged.path])
-        return staged
+        else { throw Failure("The download isn't the Tidy build it should be. Nothing was changed.") }
+        var verification = ["--verify", "--deep", "--strict", "--all-architectures"]
+        if let team = CodeSigning.ownTeamID(), let identifier = Bundle.main.bundleIdentifier {
+            verification += ["--test-requirement=" + CodeSigning.requirement(identifier: identifier, team: team)]
+        }
+        try run("/usr/bin/codesign", verification + [app.path])
+        let staged = folder.appendingPathComponent(".Tidy-update-\(UUID().uuidString).app")
+        guard !fm.fileExists(atPath: staged.path) else { throw Failure("Couldn't create a private staging location.") }
+        do {
+            try run("/usr/bin/ditto", [app.path, staged.path])
+            try run("/usr/bin/codesign", verification + [staged.path])
+            return staged
+        } catch {
+            try? fm.removeItem(at: staged)
+            throw error
+        }
     }
 
-    /// Starts a small shell that waits for Tidy to quit, swaps the apps and opens the new one.
     static func replaceAfterQuit(current: URL, with staged: URL) throws {
-        let script = #"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; rm -rf "$2" && mv "$3" "$2" && open "$2""#
+        let plan = try AppReplacementPlan(current: current, staged: staged)
         let process = Process()
+        process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                               "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
+                               "TMPDIR": FileManager.default.temporaryDirectory.path]
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", script, "sh", String(ProcessInfo.processInfo.processIdentifier), current.path, staged.path]
+        process.arguments = try plan.arguments(waitingFor: ProcessInfo.processInfo.processIdentifier)
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
         try process.run()
     }
 
@@ -128,6 +165,7 @@ enum TidyInstaller {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tool)
         process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
         let output = Pipe()
         process.standardOutput = output
         process.standardError = output

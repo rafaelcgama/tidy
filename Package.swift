@@ -11,7 +11,7 @@ let package = Package(
         .executable(name: "TidyHelper", targets: ["TidyHelper"]),
     ],
     targets: [
-        // libyara 4.5.4, the engine behind the malware scan's YARA rules. Its source is in the
+        // libyara 4.6.0, the engine behind the malware scan's YARA rules. Its source is in the
         // package, so there's nothing to install; see Sources/CYara/NOTICE.md.
         .target(
             name: "CYara",
