@@ -13,6 +13,8 @@ struct SmartCareView: View {
     @State private var reviewing: Review?
     @State private var confirmingEmptyTrash = false
     @State private var trashError: String?
+    /// A quiet note in the Trash card, such as "already empty"; not worth an alert.
+    @State private var trashNotice: String?
 
     /// What the confirmation lists before anything moves, and the report it came from.
     private struct Review {
@@ -46,10 +48,19 @@ struct SmartCareView: View {
             }
             .confirmationDialog("Empty the Trash?", isPresented: $confirmingEmptyTrash, titleVisibility: .visible) {
                 Button("Empty Trash", role: .destructive) {
+                    trashNotice = nil
                     Task {
-                        let emptied = await Task.detached { FinderTrash().empty() }.value
-                        if !emptied {
-                            trashError = "Finder didn't empty the Trash. Check Tidy's permission under Privacy & Security › Automation."
+                        switch await Task.detached(operation: { FinderTrash().empty() }).value {
+                        case .emptied:
+                            break
+                        case .alreadyEmpty:
+                            trashNotice = "The Trash is already empty."
+                        case .notAllowed:
+                            trashError = "macOS didn't let Tidy control Finder. You can allow it under System Settings › Privacy & Security › Automation."
+                        case .stillEmptying:
+                            trashError = "Finder is still emptying the Trash. A big Trash can take a few minutes; open it later to check."
+                        case .failed(let reason):
+                            trashError = "Finder didn't empty the Trash. It said: \(reason)"
                         }
                     }
                 }
@@ -237,7 +248,7 @@ struct SmartCareView: View {
 
                 // macOS keeps what's in the Trash from apps without Full Disk Access, so Finder shows and empties it.
                 Card(title: "Trash", symbol: "trash.fill", tint: .orange) {
-                    Text("Finder shows what's in the Trash and empties it.")
+                    Text(trashNotice ?? "Finder shows what's in the Trash and empties it.")
                         .foregroundStyle(.secondary)
                     HStack {
                         Button("Open Trash") { FinderTrash.show() }
