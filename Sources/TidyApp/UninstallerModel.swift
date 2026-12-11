@@ -11,6 +11,23 @@ final class UninstallerModel: ObservableObject {
         var id: Self { self }
     }
 
+    /// What the list on the left shows, as in AppCleaner. Switching it leaves the right side as it is.
+    enum Kind: String, CaseIterable, Identifiable {
+        case applications = "Applications"
+        case widgets = "Widgets"
+        case plugins = "Plugins"
+
+        var id: Self { self }
+    }
+
+    /// One kind of plug-in and what's installed of it.
+    struct PluginGroup: Identifiable, Sendable {
+        let kind: PluginInventory.Kind
+        let items: [InstalledApp]
+
+        var id: String { kind.id }
+    }
+
     enum Phase {
         case empty
         case scanning
@@ -20,6 +37,9 @@ final class UninstallerModel: ObservableObject {
     }
 
     @Published private(set) var apps: [InstalledApp] = []
+    @Published private(set) var plugins: [PluginGroup] = []
+    @Published private(set) var widgets: [InstalledApp] = []
+    @Published var kind: Kind = .applications
     @Published private(set) var isLoadingApps = false
     @Published var search = ""
     @Published var sort: Sort = .name
@@ -37,7 +57,7 @@ final class UninstallerModel: ObservableObject {
     @Published private(set) var items: [ScanItem] = []
     @Published private(set) var isRunning = false
     @Published var errorMessage: String?
-    /// An app dragged in from somewhere the list doesn't cover (the Desktop, a disk); it stays until you pick another.
+    /// An app or plug-in dragged in from somewhere the lists don't cover (the Desktop, a disk); it stays until you pick another.
     @Published private(set) var dropped: InstalledApp?
     /// Why an app dragged in was refused, shown on the screen instead of an alert.
     @Published var notice: String?
@@ -61,39 +81,74 @@ final class UninstallerModel: ObservableObject {
         watcher.onChange = { [weak self] in self?.loadApps() }
     }
 
-    /// Shows an app dragged in from Finder as if you had picked it in the list. Only its path is checked
-    /// first, so an app in Downloads is never opened.
+    /// Shows an app or plug-in dragged in from Finder as if you had picked it in the list, and the list it's
+    /// in. Only its path is checked first, so one in Downloads is never opened.
     @discardableResult
     func open(dropped urls: [URL]) -> Bool {
         if case .removing = phase { return false }
-        guard let url = urls.first(where: { $0.isFileURL && $0.pathExtension.lowercased() == "app" }) ?? urls.first else { return false }
+        func removable(_ url: URL) -> Bool {
+            let kind = url.pathExtension.lowercased()
+            return url.isFileURL && (kind == "app" || PluginInventory.extensions.contains(kind))
+        }
+        guard let url = urls.first(where: removable) ?? urls.first else { return false }
         switch DroppedApp.check(url) {
         case .refused(let reason):
             notice = reason
             return false
         case .accepted(let path):
             notice = nil
-            if let listed = apps.first(where: { $0.url.path.caseInsensitiveCompare(path.path) == .orderedSame }) {
-                dropped = nil
-                selection = listed
-            } else if let app = InstalledApp(bundleURL: path) {
-                dropped = app
-                selection = app
+            func same(_ item: InstalledApp) -> Bool { item.url.path.caseInsensitiveCompare(path.path) == .orderedSame }
+            if let listed = apps.first(where: same) {
+                show(listed, in: .applications)
+            } else if let listed = plugins.flatMap(\.items).first(where: same) {
+                show(listed, in: .plugins)
+            } else if let listed = widgets.first(where: same) {
+                show(listed, in: .widgets)
+            } else if let item = InstalledApp(bundleURL: path) ?? InstalledApp(pluginURL: path) {
+                dropped = item
+                selection = item
             } else {
-                notice = "Tidy can't read \(path.lastPathComponent) as an app."
+                notice = "Tidy can't read \(path.lastPathComponent)."
                 return false
             }
             return true
         }
     }
 
-    /// The Homebrew cask behind the selected app, if Homebrew installed it.
-    var homebrewCask: String? {
-        selection.flatMap { homebrew.token(for: $0.url) }
+    private func show(_ item: InstalledApp, in list: Kind) {
+        dropped = nil
+        kind = list
+        selection = item
     }
 
-    var filteredApps: [InstalledApp] {
-        let shown = search.isEmpty ? apps : apps.filter { $0.name.localizedCaseInsensitiveContains(search) }
+    /// The Homebrew cask behind the selected app, if Homebrew installed it. Plug-ins are never matched to one.
+    var homebrewCask: String? {
+        selection.flatMap { $0.isApp ? homebrew.token(for: $0.url) : nil }
+    }
+
+    /// The apps in your own Applications folder, as AppCleaner's User Applications.
+    var userApps: [InstalledApp] { ordered(matching(apps.filter(isUserApp))) }
+
+    /// The apps in the Applications folder all users share. Apple's own aren't listed at all.
+    var systemApps: [InstalledApp] { ordered(matching(apps.filter { !isUserApp($0) })) }
+
+    var filteredPlugins: [PluginGroup] {
+        plugins.map { PluginGroup(kind: $0.kind, items: matching($0.items)) }.filter { !$0.items.isEmpty }
+    }
+
+    var filteredWidgets: [InstalledApp] { matching(widgets) }
+
+    private let userApplications = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path + "/"
+
+    private func isUserApp(_ app: InstalledApp) -> Bool {
+        app.url.path.hasPrefix(userApplications)
+    }
+
+    private func matching(_ items: [InstalledApp]) -> [InstalledApp] {
+        search.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(search) }
+    }
+
+    private func ordered(_ shown: [InstalledApp]) -> [InstalledApp] {
         guard sort == .lastOpened else { return shown }
         // Longest unused first, and apps never opened before all of them.
         return shown.sorted { a, b in
@@ -116,21 +171,28 @@ final class UninstallerModel: ObservableObject {
         loadTask?.cancel()
         isLoadingApps = true
         loadTask = Task {
-            let (apps, ids, usage) = await Task.detached { () -> ([InstalledApp], Set<String>, [String: Date]) in
+            let (apps, plugins, widgets, ids, usage) = await Task.detached {
+                () -> ([InstalledApp], [PluginGroup], [InstalledApp], Set<String>, [String: Date]) in
                 let apps = AppInventory.apps(in: AppInventory.defaultFolders())
                 let system = AppInventory.apps(in: AppInventory.systemFolders)
+                let plugins = PluginInventory.plugins.map { PluginGroup(kind: $0, items: PluginInventory.items(of: $0)) }
+                let widgets = PluginInventory.items(of: PluginInventory.widgets)
                 var usage: [String: Date] = [:]
                 for app in apps {
                     usage[app.id] = AppUsage.lastOpened(app.url)
                 }
-                return (apps, Set((apps + system).map(\.bundleID)), usage)
+                let ids = (apps + system + plugins.flatMap(\.items) + widgets).map(\.bundleID).filter { !$0.isEmpty }
+                return (apps, plugins, widgets, Set(ids), usage)
             }.value
             guard !Task.isCancelled else { return }
             self.apps = apps
+            self.plugins = plugins
+            self.widgets = widgets
             self.installedBundleIDs = ids
             self.lastOpened = usage
+            let everything = apps + plugins.flatMap(\.items) + widgets
             if let selection = self.selection,
-               let refreshedSelection = apps.first(where: { $0.id == selection.id }) {
+               let refreshedSelection = everything.first(where: { $0.id == selection.id }) {
                 self.selection = refreshedSelection
             } else if case .done = self.phase {
                 // The result of a removal stays on screen, with its Undo, until you click Done.
@@ -140,7 +202,7 @@ final class UninstallerModel: ObservableObject {
                 self.selection = nil
             }
             self.isLoadingApps = false
-            watcher.watch(AppInventory.foldersHoldingApps(AppInventory.defaultFolders()))
+            watcher.watch(AppInventory.foldersHoldingApps(AppInventory.defaultFolders()) + PluginInventory.folders())
             // Homebrew is asked once, and again only when the apps change.
             let paths = Set(apps.map(\.url.path))
             if !self.askedHomebrew || paths != self.listedPaths { self.refreshHomebrew() }
@@ -227,7 +289,7 @@ final class UninstallerModel: ObservableObject {
         scanTask = Task {
             do {
                 let result = try await AdminAwareCleaner.forApp(store: store, safePaths: safePaths).clean(chosen, dryRun: false)
-                apps.removeAll { !FileManager.default.fileExists(atPath: $0.url.path) }
+                dropRemoved()
                 // Once the app is out of Applications, Homebrew is told so, or it keeps listing and updating it.
                 var brewNote: String?
                 if let cask {
@@ -249,6 +311,14 @@ final class UninstallerModel: ObservableObject {
                 phase = .results
             }
         }
+    }
+
+    /// Takes what was just moved out of the lists, before they're read again.
+    private func dropRemoved() {
+        func exists(_ item: InstalledApp) -> Bool { FileManager.default.fileExists(atPath: item.url.path) }
+        apps = apps.filter(exists)
+        plugins = plugins.map { PluginGroup(kind: $0.kind, items: $0.items.filter(exists)) }
+        widgets = widgets.filter(exists)
     }
 
     func undo(_ batch: QuarantineBatch) {

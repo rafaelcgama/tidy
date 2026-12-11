@@ -1,7 +1,7 @@
 import Foundation
 
-/// An app bundle plus everything it left in ~/Library (and, with `systemFinder`, in /Library, and with
-/// `packages`, wherever its installer package put files).
+/// An app bundle (or a plug-in, see `PluginInventory`) plus everything it left in ~/Library (and, with
+/// `systemFinder`, in /Library, and with `packages`, wherever its installer package put files).
 public struct UninstallScanner: CleaningScanner {
     public let name = "Uninstaller"
     public let app: InstalledApp
@@ -29,24 +29,32 @@ public struct UninstallScanner: CleaningScanner {
 
     public func scan(progress: @Sendable (ScanProgress) -> Void) async throws -> [ScanItem] {
         progress(ScanProgress(completed: 0, total: 2, currentPath: app.url.path))
-        let bundle = ScanItem(url: app.url, size: DiskUsage.size(of: app.url), category: "Application", isSelected: true)
+        let bundle = ScanItem(url: app.url, size: DiskUsage.size(of: app.url), category: app.isApp ? "Application" : "Plug-in",
+                              isSelected: true)
         try Task.checkCancellation()
         progress(ScanProgress(completed: 1, total: 2, currentPath: finder.library.path))
         // The extensions and helpers inside the app keep containers of their own.
         let embeddedIDs = Set(KnownApps.embeddedIDs(in: app.url))
-        var leftovers = finder.leftovers(bundleID: app.bundleID, appName: app.name, installedBundleIDs: installedBundleIDs, appURL: app.url,
+        // A plug-in's name says little about whose a folder is ("MySQL" also holds MySQL Workbench's data), so
+        // plug-ins are matched by id only. Very old ones without an id have only their installer to go by.
+        let name = app.isApp ? app.name : ""
+        var leftovers: [ScanItem] = []
+        if !app.bundleID.isEmpty {
+            leftovers = finder.leftovers(bundleID: app.bundleID, appName: name, installedBundleIDs: installedBundleIDs, appURL: app.url,
                                          embeddedIDs: embeddedIDs)
-        if let systemFinder {
-            leftovers += systemFinder.leftovers(bundleID: app.bundleID, appName: app.name, installedBundleIDs: installedBundleIDs,
-                                                appURL: app.url, embeddedIDs: embeddedIDs)
-                .filter { HelperPolicy.standard.accepts($0.url) }
-                .map { ScanItem(url: $0.url, size: $0.size, category: "\($0.category) (all users)", isSelected: $0.isSelected) }
+            if let systemFinder {
+                leftovers += systemFinder.leftovers(bundleID: app.bundleID, appName: name, installedBundleIDs: installedBundleIDs,
+                                                    appURL: app.url, embeddedIDs: embeddedIDs)
+                    .filter { HelperPolicy.standard.accepts($0.url) }
+                    .map { ScanItem(url: $0.url, size: $0.size, category: "\($0.category) (all users)", isSelected: $0.isSelected) }
+            }
         }
         if let packages {
             try Task.checkCancellation()
             // Compared resolved, so /var and /private/var count as the same place.
             let found = Set(leftovers.map { $0.url.resolvingSymlinksInPath().path })
-            leftovers += packages.leftovers(of: app.url).filter { !found.contains($0.url.resolvingSymlinksInPath().path) }
+            leftovers += packages.leftovers(of: app.url, companions: !app.isApp)
+                .filter { !found.contains($0.url.resolvingSymlinksInPath().path) }
         }
         progress(ScanProgress(completed: 2, total: 2, currentPath: nil))
         return [bundle] + leftovers.sorted { $0.size > $1.size }

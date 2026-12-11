@@ -51,6 +51,31 @@ public struct InstalledApp: Identifiable, Hashable, Sendable {
             || FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("Wrapper/iTunesMetadata.plist").path)
     }
 
+    /// Whether this is an app, rather than a plug-in or widget (`init(pluginURL:)`).
+    public var isApp: Bool { url.pathExtension.lowercased() == "app" }
+
+    /// Reads a plug-in or widget (`PluginInventory`): a settings pane, a screen saver and the like. It's named
+    /// as Finder shows it. Very old ones may have no bundle id (empty then); they're removed by their file alone.
+    public init?(pluginURL: URL) {
+        guard PluginInventory.extensions.contains(pluginURL.pathExtension.lowercased()) else { return nil }
+        // Bundles keep it in Contents, widgets at the top.
+        var plist: [String: Any] = [:]
+        for place in ["Contents/Info.plist", "Info.plist"] {
+            if let data = try? Data(contentsOf: pluginURL.appendingPathComponent(place)),
+               let read = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] {
+                plist = read
+                break
+            }
+        }
+        self.url = pluginURL
+        self.bundleID = plist["CFBundleIdentifier"] as? String ?? ""
+        self.name = pluginURL.deletingPathExtension().lastPathComponent
+        self.version = plist["CFBundleShortVersionString"] as? String
+        self.buildVersion = plist["CFBundleVersion"] as? String
+        self.sparkleFeedURL = nil
+        self.isFromAppStore = false
+    }
+
     private static func wrappedInfoPlist(in bundleURL: URL) -> Data? {
         let wrapper = bundleURL.appendingPathComponent("Wrapper")
         guard let inner = (try? FileManager.default.contentsOfDirectory(at: wrapper, includingPropertiesForKeys: nil))?
