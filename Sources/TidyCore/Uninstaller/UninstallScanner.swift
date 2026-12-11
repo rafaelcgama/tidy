@@ -32,10 +32,13 @@ public struct UninstallScanner: CleaningScanner {
         let bundle = ScanItem(url: app.url, size: DiskUsage.size(of: app.url), category: "Application", isSelected: true)
         try Task.checkCancellation()
         progress(ScanProgress(completed: 1, total: 2, currentPath: finder.library.path))
-        var leftovers = finder.leftovers(bundleID: app.bundleID, appName: app.name, installedBundleIDs: installedBundleIDs, appURL: app.url)
+        // The extensions and helpers inside the app keep containers of their own.
+        let embeddedIDs = Set(KnownApps.embeddedIDs(in: app.url))
+        var leftovers = finder.leftovers(bundleID: app.bundleID, appName: app.name, installedBundleIDs: installedBundleIDs, appURL: app.url,
+                                         embeddedIDs: embeddedIDs)
         if let systemFinder {
             leftovers += systemFinder.leftovers(bundleID: app.bundleID, appName: app.name, installedBundleIDs: installedBundleIDs,
-                                                appURL: app.url)
+                                                appURL: app.url, embeddedIDs: embeddedIDs)
                 .filter { HelperPolicy.standard.accepts($0.url) }
                 .map { ScanItem(url: $0.url, size: $0.size, category: "\($0.category) (all users)", isSelected: $0.isSelected) }
         }

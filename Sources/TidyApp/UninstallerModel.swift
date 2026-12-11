@@ -16,7 +16,7 @@ final class UninstallerModel: ObservableObject {
         case scanning
         case results
         case removing
-        case done(CleanResult)
+        case done(CleanResult, homebrew: String?)
     }
 
     @Published private(set) var apps: [InstalledApp] = []
@@ -26,12 +26,26 @@ final class UninstallerModel: ObservableObject {
     /// When each app was last opened, by app id; missing when there's no record.
     @Published private(set) var lastOpened: [String: Date] = [:]
     @Published var selection: InstalledApp? {
-        didSet { if selection != oldValue { scanSelection() } }
+        didSet {
+            guard selection != oldValue else { return }
+            if let dropped, selection?.id != dropped.id { self.dropped = nil }
+            notice = nil
+            scanSelection()
+        }
     }
     @Published private(set) var phase: Phase = .empty
     @Published private(set) var items: [ScanItem] = []
     @Published private(set) var isRunning = false
     @Published var errorMessage: String?
+    /// An app dragged in from somewhere the list doesn't cover (the Desktop, a disk); it stays until you pick another.
+    @Published private(set) var dropped: InstalledApp?
+    /// Why an app dragged in was refused, shown on the screen instead of an alert.
+    @Published var notice: String?
+    /// Which apps Homebrew installed, read in the background when the list loads.
+    @Published private(set) var homebrew = HomebrewCasks()
+    private var homebrewTask: Task<Void, Never>?
+    private var askedHomebrew = false
+    private var listedPaths: Set<String> = []
 
     let store: QuarantineStore
     let finder: LeftoverFinder
@@ -45,6 +59,37 @@ final class UninstallerModel: ObservableObject {
         self.finder = finder
         // Whenever an app is added to or removed from Applications, the list follows.
         watcher.onChange = { [weak self] in self?.loadApps() }
+    }
+
+    /// Shows an app dragged in from Finder as if you had picked it in the list. Only its path is checked
+    /// first, so an app in Downloads is never opened.
+    @discardableResult
+    func open(dropped urls: [URL]) -> Bool {
+        if case .removing = phase { return false }
+        guard let url = urls.first(where: { $0.isFileURL && $0.pathExtension.lowercased() == "app" }) ?? urls.first else { return false }
+        switch DroppedApp.check(url) {
+        case .refused(let reason):
+            notice = reason
+            return false
+        case .accepted(let path):
+            notice = nil
+            if let listed = apps.first(where: { $0.url.path.caseInsensitiveCompare(path.path) == .orderedSame }) {
+                dropped = nil
+                selection = listed
+            } else if let app = InstalledApp(bundleURL: path) {
+                dropped = app
+                selection = app
+            } else {
+                notice = "Tidy can't read \(path.lastPathComponent) as an app."
+                return false
+            }
+            return true
+        }
+    }
+
+    /// The Homebrew cask behind the selected app, if Homebrew installed it.
+    var homebrewCask: String? {
+        selection.flatMap { homebrew.token(for: $0.url) }
     }
 
     var filteredApps: [InstalledApp] {
@@ -65,9 +110,7 @@ final class UninstallerModel: ObservableObject {
         AppUsage.isUnused(lastOpened: lastOpened[app.id], now: Date())
     }
 
-    var groups: [CategorySummary] { items.groupedByCategory() }
     var selectedItems: [ScanItem] { items.filter(\.isSelected) }
-    var allSelected: Bool { !items.isEmpty && items.allSatisfy(\.isSelected) }
 
     func loadApps() {
         loadTask?.cancel()
@@ -89,11 +132,31 @@ final class UninstallerModel: ObservableObject {
             if let selection = self.selection,
                let refreshedSelection = apps.first(where: { $0.id == selection.id }) {
                 self.selection = refreshedSelection
+            } else if case .done = self.phase {
+                // The result of a removal stays on screen, with its Undo, until you click Done.
+            } else if let selection = self.selection, selection.id == self.dropped?.id {
+                // Dragged in from outside the app folders: stays until you pick something else.
             } else if self.selection != nil {
                 self.selection = nil
             }
             self.isLoadingApps = false
             watcher.watch(AppInventory.foldersHoldingApps(AppInventory.defaultFolders()))
+            // Homebrew is asked once, and again only when the apps change.
+            let paths = Set(apps.map(\.url.path))
+            if !self.askedHomebrew || paths != self.listedPaths { self.refreshHomebrew() }
+            self.listedPaths = paths
+        }
+    }
+
+    /// Reads which apps Homebrew installed. It runs on its own, so a slow or busy Homebrew never holds up the list.
+    private func refreshHomebrew() {
+        guard Homebrew.executable != nil else { return }
+        homebrewTask?.cancel()
+        homebrewTask = Task {
+            // Homebrew busy with an update answers nothing; the last answer stays.
+            guard let answer = await HomebrewCasks.installed(), !Task.isCancelled else { return }
+            homebrew = answer
+            askedHomebrew = true
         }
     }
 
@@ -114,7 +177,7 @@ final class UninstallerModel: ObservableObject {
         scanTask = Task {
             do {
                 let found = try await scanner.scan { _ in }
-                items = found
+                items = Self.ticked(found)
                 phase = .results
             } catch is CancellationError {
                 return
@@ -125,21 +188,18 @@ final class UninstallerModel: ObservableObject {
         }
     }
 
-    func toggle(_ item: ScanItem) {
-        guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
-        items[index].isSelected.toggle()
-    }
-
-    func setCategory(_ category: String, selected: Bool) {
-        for index in items.indices where items[index].category == category {
-            items[index].isSelected = selected
+    /// Removing an app takes everything found, except other apps that came with the same installer.
+    private static func ticked(_ found: [ScanItem]) -> [ScanItem] {
+        found.map { item in
+            var item = item
+            item.isSelected = item.category != "Apps from the same installer"
+            return item
         }
     }
 
-    func selectAll(_ selected: Bool) {
-        for index in items.indices {
-            items[index].isSelected = selected
-        }
+    /// Clears the screen again, leaving the app alone.
+    func close() {
+        selection = nil
     }
 
     func refreshRunning() {
@@ -162,12 +222,28 @@ final class UninstallerModel: ObservableObject {
     func remove(_ chosen: [ScanItem]) {
         guard let selection else { return }
         let safePaths = makeScanner(for: selection).safePaths
+        let cask = homebrewCask
         phase = .removing
         scanTask = Task {
             do {
                 let result = try await AdminAwareCleaner.forApp(store: store, safePaths: safePaths).clean(chosen, dryRun: false)
                 apps.removeAll { !FileManager.default.fileExists(atPath: $0.url.path) }
-                phase = .done(result)
+                // Once the app is out of Applications, Homebrew is told so, or it keeps listing and updating it.
+                var brewNote: String?
+                if let cask {
+                    if FileManager.default.fileExists(atPath: selection.url.path) {
+                        brewNote = "The app wasn't moved, so Homebrew still lists \(cask)."
+                    } else if HomebrewCasks.isInstalled(cask) {
+                        do {
+                            try await HomebrewCasks.uninstall(cask)
+                            brewNote = "Homebrew no longer lists \(cask)."
+                        } catch {
+                            brewNote = "Homebrew still lists \(cask): \(error.localizedDescription)\nTo finish, run this in Terminal: "
+                                + HomebrewCasks.terminalCommand(cask)
+                        }
+                    }
+                }
+                phase = .done(result, homebrew: brewNote)
             } catch {
                 errorMessage = error.localizedDescription
                 phase = .results

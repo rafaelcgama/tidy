@@ -70,11 +70,16 @@ public struct LeftoverFinder: Sendable {
     /// with a longer, more specific id (com.foo.app.pro is not a leftover of com.foo.app). With
     /// `appURL`, launch jobs that run something inside the app, the privileged helpers the app
     /// installs, and the helper tools those jobs run count too, whatever they're named.
-    public func leftovers(bundleID: String, appName: String, installedBundleIDs: Set<String>, appURL: URL? = nil) -> [ScanItem] {
+    /// `embeddedIDs` are the ids of the extensions and helpers the app carries: their sandbox containers count
+    /// too, when they're from the app's own maker. macOS asks once before Tidy looks inside a container.
+    public func leftovers(bundleID: String, appName: String, installedBundleIDs: Set<String>, appURL: URL? = nil,
+                          embeddedIDs: Set<String> = []) -> [ScanItem] {
         let id = bundleID.lowercased()
         let name = appName.lowercased()
         let installed = Set(installedBundleIDs.map { $0.lowercased() }).union([id])
         let helperLabels = appURL.map(Self.privilegedHelperLabels) ?? []
+        let vendor = KnownApps.vendor(of: id)
+        let sandboxIDs = Set(embeddedIDs.map { $0.lowercased() }.filter { $0 != id && vendor != nil && KnownApps.vendor(of: $0) == vendor })
         var items: [ScanItem] = []
         var found = Set<String>()
         func add(_ entry: URL, _ category: String, selected: Bool) {
@@ -88,7 +93,12 @@ public struct LeftoverFinder: Sendable {
                 let byID: Bool
                 if location.folder == "Group Containers" {
                     // Named "<team id>.<bundle id>" or "group.<bundle id>"; a vendor-wide group is left alone.
-                    byID = base.hasSuffix("." + id)
+                    byID = ([id] + sandboxIDs).contains { base.hasSuffix("." + $0) }
+                } else if Self.sandboxFolders.contains(location.folder), !sandboxIDs.isEmpty {
+                    // An extension's container (com.1password.safari for com.1password.1password), unless an
+                    // installed app owns that id.
+                    let owner = Self.owner(of: base, among: installed.union(sandboxIDs))
+                    byID = owner == id || owner.map { sandboxIDs.contains($0) && !installed.contains($0) } == true
                 } else {
                     byID = Self.owner(of: base, among: installed) == id
                 }
@@ -218,6 +228,9 @@ public struct LeftoverFinder: Sendable {
     }
 
     // MARK: - Launch jobs and helpers
+
+    /// Sandbox containers: macOS asks before an app looks inside another app's.
+    static let sandboxFolders: Set<String> = ["Containers", "Group Containers"]
 
     /// Where an app's privileged helpers go: the daemon's plist, and the tool it runs.
     static let helperFolders: Set<String> = ["LaunchDaemons", "PrivilegedHelperTools"]
