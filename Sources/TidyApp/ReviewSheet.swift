@@ -9,6 +9,8 @@ struct ReviewSheet: View {
     let retentionDays: Int
     var compactReview = false
     var includesPermanentCleanup = false
+    /// Anything else this removal does that Quarantine can't undo, said plainly.
+    var permanentNote: String? = nil
     let onConfirm: () -> Void
     let onCancel: () -> Void
     @ObservedObject private var helper = AdminHelper.shared
@@ -25,6 +27,11 @@ struct ReviewSheet: View {
             if includesPermanentCleanup {
                 Label("Also permanently removes temporary data and dependencies that installed tools report as unused. This part cannot be undone, and its size is not available in advance. Apps may need to download or rebuild it later.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.secondary)
+            }
+            if let permanentNote {
+                Label(permanentNote, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if adminCount > 0 {
                 Label(helper.isEnabled

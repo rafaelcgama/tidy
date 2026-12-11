@@ -92,7 +92,13 @@ public struct HelperPolicy: Sendable {
         Folder("/Library/PreferencePanes", suffixes: [".prefpane"]),
         Folder("/Library/QuickLook", suffixes: [".qlgenerator"]),
         Folder("/Library/Spotlight", suffixes: [".mdimporter"]),
+        Folder("/Library/Screen Savers", suffixes: [".saver", ".qtz"]),
+        Folder("/Library/Widgets", suffixes: [".wdgt"]),
         Folder("/usr/local/bin"),
+        // Programs some installers put here in a folder of their own (MySQL). The shared folders stay, and with
+        // them everything Homebrew keeps here on Intel Macs.
+        Folder("/usr/local", refusedNames: ["bin", "sbin", "lib", "lib64", "libexec", "include", "share", "etc", "var", "opt",
+                                            "man", "src", "cellar", "caskroom", "homebrew", "frameworks", "remotedesktop"]),
         // The receipts themselves, so macOS stops listing a removed package as installed.
         Folder("/private/var/db/receipts", suffixes: [".bom", ".plist"], refusedPrefixes: ["com.apple."]),
     ]

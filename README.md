@@ -6,6 +6,14 @@ Tidy is a native Mac app for macOS 13 Ventura or later, on Apple silicon and Int
 
 ## Recent updates
 
+### 1.2.0
+
+- **Drag an app onto the Uninstaller** from Finder, as in AppCleaner. The Uninstaller no longer lists every file: pick or drag an app, click **Remove…**, confirm, and the app and everything it put on your Mac go to Quarantine. **Cancel** clears the screen again. Other apps that came with the same installer are left alone. An app in your Downloads folder is refused, because Tidy never opens that folder.
+- **App containers:** the Uninstaller also cleans the private storage ("containers") of an app's extensions, such as a Safari extension's. macOS may ask once whether Tidy can access data from other apps; click Allow.
+- **Homebrew apps:** when you remove an app Homebrew installed, Tidy then lets Homebrew know, so Homebrew stops listing and updating it. The app still goes to Quarantine; Homebrew's own step can't be undone, and the review says so.
+- **Applications, Widgets and Plugins**, as in AppCleaner: a menu above the Uninstaller's list switches between your apps (split into **User Applications** and **System Applications**), old Dashboard widgets, and plug-ins: settings panes such as MySQL's, screen savers, Quick Look and Spotlight add-ons, browser and audio plug-ins. Removing a plug-in also takes what its installer put on the Mac; for MySQL, that's the database program and its startup item too.
+- The line between the list and the right side can be dragged both ways, and Tidy remembers where you leave it. The list starts wider.
+
 ### 1.1.1
 
 - **Empty Trash…** no longer shows an error when the Trash is already empty; the Trash card just says so.
@@ -126,15 +134,19 @@ Smart Care also asks installed tools for configured cache locations. Homebrew, n
 
 Removes an app together with everything it put on your Mac:
 
-- its settings, caches, saved data and containers in your Library
+- its settings, caches, saved data and containers in your Library, including the containers of its extensions (macOS may ask once whether Tidy can access data from other apps)
 - its logs and crash reports
 - the login items, background helpers and startup items it installed
 - its files in `/Library` for all users
 - for apps installed with a .pkg, everything that package installed. Files other apps share are kept.
 
-The list includes iPhone and iPad apps installed on the Mac, and it updates as soon as an app is added to or removed from Applications. The refresh button beside **Search apps** reloads the list on demand and shows progress while it works. It keeps your selected app if that app is still installed. Sort the list by **Last Opened** to find apps you no longer use. Pick an app and check what was found: tick items one by one, or use **Select All**. **Remove Selected…** and **Remove All…** show exactly what moves before anything does. A running app has to be quit first (**Quit App**). Background helpers are stopped before they're removed, and started again if you undo.
+A menu above the list, as in AppCleaner, switches between **Applications** (your own Applications folder under **User Applications**, the shared one under **System Applications**), **Widgets** (old Dashboard widgets; today's widgets live inside their apps and go with them) and **Plugins**: settings panes, screen savers, Quick Look and Spotlight add-ons, browser plug-ins and audio plug-ins and devices, from your Library and `/Library`. Removing a plug-in works like removing an app. It takes the plug-in, its settings and what its installer package put on the Mac, including the other packages that came in the same installer from the same maker. For MySQL's settings pane, that's the database program in `/usr/local` and its startup item. When that installer also put an app on the Mac, only the plug-in's own package counts, because the app may need the rest. Plug-ins are matched by their id only, never by name. The line between the list and the right side can be dragged both ways, and Tidy remembers where you leave it.
 
-Smart Care finds what apps you already deleted left behind.
+The list includes iPhone and iPad apps installed on the Mac, and it updates as soon as an app is added to or removed from Applications. The refresh button at the top of the list reloads it on demand and shows progress while it works. It keeps your selected app if that app is still installed. Sort the list by **Last Opened** to find apps you no longer use. Pick an app, or drag one onto the Uninstaller from Finder (an app in your Downloads folder is refused before Tidy reads anything of it). Tidy shows the app with its total size and one **Remove…** button. There's no list of files to go through: removing an app takes everything it put on your Mac, except other apps that came with the same installer. After you confirm, it all goes to Quarantine. **Cancel**, or Esc, clears the screen again. A running app has to be quit first (**Quit App**). Background helpers are stopped before they're removed, and started again if you undo.
+
+**Apps installed with Homebrew.** Tidy asks Homebrew which apps it installed (when the Uninstaller loads its list and again when the apps change, so it rarely gets in the way of your Homebrew updates). For those apps the Uninstaller shows **Installed with Homebrew**. Removing one moves the app and its files to Quarantine as usual, and then runs `brew uninstall --cask --force <name>` so Homebrew stops listing and updating it. The review says plainly that this Homebrew step can't be undone: Homebrew forgets the app and may delete files of its own, and an app put back from Quarantine is no longer updated by Homebrew. If Homebrew can't finish (for example, because it needs your password), the result shows the command to run in Terminal. Tidy doesn't use Homebrew's `--zap`, because its own leftover search covers those files and keeps them undoable.
+
+Smart Care finds what apps you deleted long ago left behind. It still leaves those apps' containers alone, so a scan never brings up a macOS prompt.
 
 ### Updater
 
@@ -322,7 +334,7 @@ Configured package-cache discovery and integrated temporary-data cleanup are app
 | Build | Swift Package Manager (`Package.swift`) and Xcode |
 | Malware engine | [libyara](https://github.com/VirusTotal/yara) 4.6.0 (C), included as source, running Apple's XProtect rules |
 | System frameworks | ServiceManagement (open at login, the admin helper, System Settings links), XPC (talking to the admin helper), Security (code signatures), CoreServices (when apps were last opened), CryptoKit (SHA-256), Combine |
-| macOS tools it runs | `launchctl` (stops and restarts startup items it moves), `pkgutil` (what an installer package put on the Mac), `brew` (Homebrew updates), `osascript` (the administrator password prompt, asking Finder to open or empty the Trash and asking Mail to mark junk and trash as read), `diskutil` (identifying the startup disk before an eject request), `hdiutil`, `codesign` and `ditto` (installing an update), `open` |
+| macOS tools it runs | `launchctl` (stops and restarts startup items it moves), `pkgutil` (what an installer package put on the Mac), `brew` (Homebrew updates, which apps Homebrew installed, and removing those apps), `osascript` (the administrator password prompt, asking Finder to open or empty the Trash and asking Mail to mark junk and trash as read), `diskutil` (identifying the startup disk before an eject request), `hdiutil`, `codesign` and `ditto` (installing an update), `open` |
 | Packaging | `codesign` and `hdiutil`, optionally `notarytool` |
 | Releases | GitHub Actions |
 
